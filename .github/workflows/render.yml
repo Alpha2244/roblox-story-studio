@@ -1,0 +1,146 @@
+name: render-video
+# Parallel render of one video: voice -> plan -> N workers render frame slices -> merge, finish, download.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:    {description: "video folder under engine/videos", default: "test10"}
+      workers: {description: "parallel render workers (max 20 run at once)", default: "20"}
+      samples: {description: "Cycles samples (4 = fast, 8 = cleaner)", default: "4"}
+      pct:     {description: "render size % of 1080x1920 (67 = fast, 100 = full)", default: "67"}
+      voice:   {description: "voice engine: kokoro | eleven | auto | none (none = use placeholder timing, silent)", default: "kokoro"}
+
+env:
+  SLUG: ${{ inputs.slug }}
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: voice (TTS -> timestamps)
+        continue-on-error: true
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        run: |
+          if [ "${{ inputs.voice }}" != "none" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
+            pip install -q numpy soundfile faster-whisper
+            pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+            pip install -q kokoro
+            bash scripts/make_voice.sh "$SLUG" "${{ inputs.voice }}"
+          fi
+      - name: fall back to placeholder timing if there is no voice
+        run: |
+          if [ ! -f "engine/videos/$SLUG/audio/voice.wav" ]; then
+            echo "NO VOICE -> placeholder timing, silent video"
+            python3 engine/tools/fake_timing.py "$SLUG"
+          fi
+          ls -la engine/videos/$SLUG/audio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audio
+          path: |
+            engine/videos/${{ inputs.slug }}/audio/voice.wav
+            engine/videos/${{ inputs.slug }}/audio/words.json
+            engine/videos/${{ inputs.slug }}/audio/sentences.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  plan:
+    needs: voice
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: audio, path: "engine/videos/${{ inputs.slug }}/audio"}
+      - id: p
+        run: |
+          M=$(python3 engine/tools/chunk_plan.py "$SLUG" "${{ inputs.workers }}")
+          echo "matrix=$M" >> "$GITHUB_OUTPUT"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: audio, path: "engine/videos/${{ inputs.slug }}/audio"}
+      - name: libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 libxext6 ffmpeg
+          pip install -q numpy pillow
+      - name: blender
+        run: bash scripts/install_blender.sh
+      - name: render frames ${{ matrix.a }}-${{ matrix.b }}
+        run: |
+          export BLENDER=$HOME/blender/blender RBX_ENGINE=CYCLES RBX_GPU_TYPES=NONE RBX_DENOISE_CPU=1
+          export RBX_CYCLES_SAMPLES=${{ inputs.samples }} RBX_PCT=${{ inputs.pct }} RBX_CYCLES_BOUNCES=2 RBX_NOBLUR=1
+          cd engine
+          python3 tools/blend.py "$SLUG" range:${{ matrix.a }}-${{ matrix.b }} all ${{ inputs.samples }}
+          n=$(ls videos/$SLUG/frames/*.png | wc -l); echo "rendered $n frames"
+          test "$n" -ge $(( ${{ matrix.b }} - ${{ matrix.a }} + 1 ))
+      - name: encode this slice (near-lossless)
+        run: |
+          cd engine/videos/$SLUG
+          mkdir -p ../../../chunks
+          ffmpeg -v error -y -framerate 30 -start_number ${{ matrix.a }} -i frames/%04d.png \
+            -vf "scale=trunc(iw/2+0.5)*2:trunc(ih/2+0.5)*2:flags=bicubic" \
+            -c:v libx264 -crf 8 -preset fast -pix_fmt yuv420p -g 30 ../../../chunks/chunk_${{ matrix.k }}.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.k }}
+          path: chunks/chunk_${{ matrix.k }}.mp4
+          retention-days: 1
+
+  finish:
+    needs: [plan, render]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: audio, path: "engine/videos/${{ inputs.slug }}/audio"}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "chunk-*", merge-multiple: true, path: chunks}
+      - name: libs + blender (needed once, to collect the sound-effect cues)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 libxext6 ffmpeg
+          pip install -q numpy pillow
+          bash scripts/install_blender.sh
+      - name: merge slices, upscale, quick preview (always produced)
+        run: |
+          ls chunks | sort | sed "s#^#file 'chunks/#; s#\$#'#" > list.txt
+          ffmpeg -v error -y -f concat -safe 0 -i list.txt -c copy raw.mp4
+          mkdir -p engine/videos/$SLUG/frames out
+          ffmpeg -v error -y -i raw.mp4 -start_number 1 engine/videos/$SLUG/frames/%04d.png
+          VOICE=engine/videos/$SLUG/audio/voice.wav
+          if [ -f "$VOICE" ]; then
+            ffmpeg -v error -y -i raw.mp4 -i "$VOICE" -vf "scale=1080:1920:flags=lanczos,unsharp=5:5:1.0:5:5:0.0,eq=contrast=1.15:saturation=1.3:gamma=0.95" \
+              -c:v libx264 -crf 17 -pix_fmt yuv420p -c:a aac -shortest out/preview_no_captions.mp4
+          else
+            ffmpeg -v error -y -i raw.mp4 -vf "scale=1080:1920:flags=lanczos,unsharp=5:5:1.0:5:5:0.0,eq=contrast=1.15:saturation=1.3:gamma=0.95" \
+              -c:v libx264 -crf 17 -pix_fmt yuv420p out/preview_no_captions.mp4
+          fi
+      - name: finish (sound effects + word captions + final mix)
+        continue-on-error: true
+        run: |
+          export BLENDER=$HOME/blender/blender RBX_ENGINE=CYCLES RBX_UPSCALE=1080:1920
+          cd engine
+          python3 tools/blend.py "$SLUG" cues
+          python3 tools/finish.py "$SLUG" --no-music
+          cp videos/$SLUG/out/final.mp4 ../out/final.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: out/*.mp4
+          retention-days: 3

@@ -98,6 +98,10 @@ _default_look = "unsharp=5:5:1.0:5:5:0.0,eq=contrast=1.15:saturation=1.3:gamma=0
 LOOK = os.environ.get("RBX_LOOK", _default_look if os.environ.get("RBX_ENGINE", "").upper() == "CYCLES" else "")
 if LOOK.lower() == "off":
     LOOK = ""
+# RBX_UPSCALE="1080:1920": frames were rendered smaller (fast GitHub CPU workers); Lanczos-upscale them first.
+UP = os.environ.get("RBX_UPSCALE", "")
+if UP:
+    LOOK = f"scale={UP}:flags=lanczos" + ("," + LOOK if LOOK else "")
 os.chdir(vdir)
 dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
                             os.path.join("audio", "mix.m4a")], capture_output=True, text=True).stdout)

@@ -4,6 +4,8 @@ blender -b --factory-startup -P tools/render.py -- <slug> <mode> [ids] [samples]
         still:T   one frame at time T, 50% res       -> videos/<slug>/preview/still_XX_T.png
         final     every frame, full res              -> videos/<slug>/frames/####.png (+ blend/shot_XX.blend)
         cues      build every shot, collect sfx() cues -> videos/<slug>/audio/cues.json (no rendering)
+        range:A-B frames A..B (global, 1-based) of whichever shots they fall in -> videos/<slug>/frames/####.png
+                  (used by the parallel GitHub workers; samples default 8, resolution from RBX_PCT)
   ids : "all" (default), "1-20", "3,5,9-12"."""
 import importlib.util, json, os, sys, time, traceback
 import bpy
@@ -42,8 +44,15 @@ probs = V.check()
 for p in probs:
     say("TIMELINE:", p)
 all_cues = []
+RA = RB = None
+if mode.startswith("range"):
+    RA, RB = (int(x) for x in mode.split(":")[1].split("-"))
 for i in ids:
     t0 = time.time()
+    if RA is not None:
+        f0, f1 = F(V.shots[i]["t0"]), F(V.shots[i]["t1"]) - 1
+        if f1 < RA or f0 > RB:
+            continue
     try:
         if mode == "preview":
             S = V.build(i, samples=samples or 8, pct=25)
@@ -62,6 +71,12 @@ for i in ids:
             sc = bpy.context.scene
             sc.render.filepath = os.path.join(vdir, "frames", "")
             bpy.ops.wm.save_as_mainfile(filepath=os.path.join(vdir, "blend", f"shot_{i:02d}.blend"), copy=True)
+            bpy.ops.render.render(animation=True)
+        elif RA is not None:
+            S = V.build(i, samples=samples or 8, pct=100)
+            sc = bpy.context.scene
+            sc.frame_start = max(RA, F(S["t0"])); sc.frame_end = min(RB, F(S["t1"]) - 1)
+            sc.render.filepath = os.path.join(vdir, "frames", "")
             bpy.ops.render.render(animation=True)
         elif mode == "cues":
             S = V.build(i, samples=1, pct=10)
