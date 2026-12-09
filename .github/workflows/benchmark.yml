@@ -1,0 +1,23 @@
+name: benchmark
+on: workflow_dispatch
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: system libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 libxext6 ffmpeg
+          pip install numpy pillow
+      - name: install blender
+        run: bash scripts/install_blender.sh
+      - name: render one full-size frame on CPU
+        run: |
+          export BLENDER=$HOME/blender/blender RBX_ENGINE=CYCLES RBX_GPU_TYPES=NONE
+          export RBX_DENOISE_CPU=1 RBX_CYCLES_SAMPLES=24 RBX_PCT=100
+          nproc
+          python3 engine/tools/fake_timing.py test10
+          cd engine
+          python3 tools/blend.py test10 still:0.5 1 24 2>&1 | grep -E "shot|FAIL|Error|Traceback"
