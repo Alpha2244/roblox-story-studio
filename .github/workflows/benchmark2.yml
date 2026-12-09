@@ -1,0 +1,47 @@
+name: benchmark2
+on: workflow_dispatch
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: A_cycles_8spp_full,       engine: CYCLES, spp: 8,  pct: 100, noblur: 1, bounces: 2}
+          - {name: B_cycles_8spp_720p,       engine: CYCLES, spp: 8,  pct: 67,  noblur: 1, bounces: 2}
+          - {name: C_cycles_4spp_720p,       engine: CYCLES, spp: 4,  pct: 67,  noblur: 1, bounces: 2}
+          - {name: D_cycles_16spp_full,      engine: CYCLES, spp: 16, pct: 100, noblur: 1, bounces: 2}
+          - {name: E_eevee_software_gl_full, engine: EEVEE,  spp: 24, pct: 100, noblur: 0, bounces: 4}
+    steps:
+      - uses: actions/checkout@v4
+      - name: libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 libxext6 ffmpeg xvfb libgl1-mesa-dri mesa-vulkan-drivers
+          pip install numpy pillow
+      - name: blender
+        run: bash scripts/install_blender.sh
+      - name: render ${{ matrix.name }}
+        continue-on-error: true
+        run: |
+          echo "CORES: $(nproc)"
+          export BLENDER=$HOME/blender/blender RBX_GPU_TYPES=NONE RBX_DENOISE_CPU=1
+          export RBX_CYCLES_SAMPLES=${{ matrix.spp }} RBX_PCT=${{ matrix.pct }} RBX_CYCLES_BOUNCES=${{ matrix.bounces }}
+          if [ "${{ matrix.noblur }}" = "1" ]; then export RBX_NOBLUR=1; fi
+          if [ "${{ matrix.engine }}" = "CYCLES" ]; then export RBX_ENGINE=CYCLES; fi
+          python3 engine/tools/fake_timing.py test10
+          cd engine
+          for i in 1 2 3; do
+            if [ "${{ matrix.engine }}" = "EEVEE" ]; then
+              LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 tools/blend.py test10 still:0.5 $i ${{ matrix.spp }} 2>&1 | grep -E "shot|FAIL|Error|Traceback|EGL|GPU" || true
+            else
+              python3 tools/blend.py test10 still:0.5 $i ${{ matrix.spp }} 2>&1 | grep -E "shot|FAIL|Error|Traceback" || true
+            fi
+          done
+      - name: upload frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: engine/videos/test10/preview/*.png
+          retention-days: 1
