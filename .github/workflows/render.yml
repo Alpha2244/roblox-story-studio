@@ -7,7 +7,7 @@ on:
       workers: {description: "parallel render workers (max 20 run at once)", default: "20"}
       samples: {description: "Cycles samples (4 = fast, 8 = cleaner)", default: "4"}
       pct:     {description: "render size % of 1080x1920 (67 = fast, 100 = full)", default: "67"}
-      voice:   {description: "voice engine: kokoro | eleven | auto | none (none = use placeholder timing, silent)", default: "kokoro"}
+      voice:   {description: "voice engine: edge | kokoro | eleven | auto | none (none = silent, placeholder timing)", default: "edge"}
 
 env:
   SLUG: ${{ inputs.slug }}
@@ -25,9 +25,11 @@ jobs:
         run: |
           if [ "${{ inputs.voice }}" != "none" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
-            pip install -q numpy soundfile faster-whisper
-            pip install -q torch --index-url https://download.pytorch.org/whl/cpu
-            pip install -q kokoro
+            pip install -q numpy soundfile faster-whisper edge-tts
+            if [ "${{ inputs.voice }}" = "kokoro" ]; then
+              pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+              pip install -q kokoro
+            fi
             bash scripts/make_voice.sh "$SLUG" "${{ inputs.voice }}"
           fi
       - name: fall back to placeholder timing if there is no voice
@@ -136,11 +138,13 @@ jobs:
         run: |
           export BLENDER=$HOME/blender/blender RBX_ENGINE=CYCLES RBX_UPSCALE=1080:1920
           cd engine
-          python3 tools/blend.py "$SLUG" cues
-          python3 tools/finish.py "$SLUG" --no-music
+          set -o pipefail
+          { python3 tools/blend.py "$SLUG" cues && python3 tools/finish.py "$SLUG" --no-music; } 2>&1 | tee ../out/finish_log.txt
           cp videos/$SLUG/out/final.mp4 ../out/final.mp4
       - uses: actions/upload-artifact@v4
         with:
           name: video
-          path: out/*.mp4
+          path: |
+            out/*.mp4
+            out/*.txt
           retention-days: 3

@@ -93,7 +93,7 @@ def s04(t0, t1):
     for k in ks:
         k.face(t0, "happy")
     cam = Cam()
-    cam.push(t0, t1, up(E_SEAT, 3.0), 14.0, 10.0, yaw=204, pitch=8, lens=24, yaw1=190)
+    cam.push(t0, t1, up(E_SEAT, 3.5), 8.0, 6.0, yaw=200, pitch=10, lens=22, yaw1=190)   # stays inside the room (14 m was behind the wall)
     cam.handheld(0.8)
     sfx(t0 + 0.1, "chat", 0.5)
 
@@ -132,8 +132,8 @@ def s07(t0, t1):
     A = alex(t0, t1, "grin")
     A.pose(t0, loc=SHOP_POS, rot=0)
     A.act(t0 + 0.1, "cheer", 1.0)
-    bouquet(A, "bqA", local=(0.9, -1.1, 3.4))
-    bouquet(A, "bqB", local=(-0.9, -1.1, 3.4), cols=("#9b6ad6", "#ffffff", "#ff9a3c"))
+    bouquet(A, "bqA", local=(1.1, -1.1, 1.3))
+    bouquet(A, "bqB", local=(-1.1, -1.1, 1.3), cols=("#9b6ad6", "#ffffff", "#ff9a3c"))
     cam = Cam()
     cam.orbit(t0, t1, (0, 6.0, 5.4), 6.5, 18, -14, pitch=4, lens=26, fstop=4)
     cam.crash(t0 + 0.25, 26, 36, 0.1)

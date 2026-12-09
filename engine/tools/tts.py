@@ -1,6 +1,7 @@
 """Voice generation with automatic fallback.
     python tools/tts.py <slug> [--engine auto|eleven|kokoro] [--kokoro-voice af_heart]
-auto   = ElevenLabs first (key + voice_id from .env / config.json); if it fails for ANY reason
+auto   = ElevenLabs first, then Edge TTS (free online voices, pure pip), then Kokoro (local)
+(old note) ElevenLabs first (key + voice_id from .env / config.json); if it fails for ANY reason
          (no key, no credits, voice not found, network) it falls back to Kokoro (free, local).
 Output: videos/<slug>/audio/raw.mp3 (ElevenLabs) or raw.wav (Kokoro). Then run voice_run.py on it.
 Kokoro needs:  pip install kokoro soundfile   and   apt-get install espeak-ng"""
@@ -10,8 +11,9 @@ sys.path.insert(0, HERE)
 import kit
 
 ap = argparse.ArgumentParser()
-ap.add_argument("slug"); ap.add_argument("--engine", default="auto", choices=["auto", "eleven", "kokoro"])
+ap.add_argument("slug"); ap.add_argument("--engine", default="auto", choices=["auto", "eleven", "edge", "kokoro"])
 ap.add_argument("--kokoro-voice", default="af_heart")
+ap.add_argument("--edge-voice", default=os.environ.get("EDGE_VOICE", "en-US-AndrewNeural"))
 o = ap.parse_args()
 adir = os.path.join(kit.STUDIO, "videos", o.slug, "audio"); os.makedirs(adir, exist_ok=True)
 
@@ -30,6 +32,13 @@ def eleven():
     return out if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 2000 else None
 
 
+def edge():
+    import asyncio, edge_tts
+    out = os.path.join(adir, "raw.mp3")
+    asyncio.run(edge_tts.Communicate(script_text(), o.edge_voice).save(out))
+    return out if os.path.exists(out) and os.path.getsize(out) > 2000 else None
+
+
 def kokoro():
     import numpy as np, soundfile as sf
     from kokoro import KPipeline
@@ -43,6 +52,13 @@ def kokoro():
 res = None
 if o.engine in ("auto", "eleven"):
     res = eleven()
+    if res is None and o.engine == "auto":
+        print("-> falling back to Kokoro")
+if res is None and o.engine in ("auto", "edge"):
+    try:
+        res = edge()
+    except Exception as e:
+        print("Edge TTS failed:", e)
     if res is None and o.engine == "auto":
         print("-> falling back to Kokoro")
 if res is None and o.engine in ("auto", "kokoro"):
