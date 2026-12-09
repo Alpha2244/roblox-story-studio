@@ -1,0 +1,3 @@
+# test10 - 10 second technical test: flower shop -> classroom -> street. Original story, own characters.
+# Pacing target from the reference vault: 4.26 words/sec, ~1.2 s per cut.
+I'm Alex, and I own a flower shop. My sister Elina is in class, and my brother Max is out in the street. Today, I'm delivering flowers to both of them. Why? Because I love them.
