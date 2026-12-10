@@ -1,10 +1,10 @@
 """Voice generation with automatic fallback.
     python tools/tts.py <slug> [--engine auto|eleven|kokoro] [--kokoro-voice af_heart]
-auto   = ElevenLabs first, then Edge TTS (free online voices, pure pip), then Kokoro (local)
+auto   = ElevenLabs first, then the free Adam voice (Kokoro, local), then Edge TTS as a last resort
 (old note) ElevenLabs first (key + voice_id from .env / config.json); if it fails for ANY reason
          (no key, no credits, voice not found, network) it falls back to Kokoro (free, local).
 Output: videos/<slug>/audio/raw.mp3 (ElevenLabs) or raw.wav (Kokoro). Then run voice_run.py on it.
-Kokoro needs:  pip install kokoro soundfile   and   apt-get install espeak-ng"""
+Kokoro needs:  pip install kokoro-onnx soundfile   (model files download on first use, ~350 MB)"""
 import argparse, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -12,7 +12,7 @@ import kit
 
 ap = argparse.ArgumentParser()
 ap.add_argument("slug"); ap.add_argument("--engine", default="auto", choices=["auto", "eleven", "edge", "kokoro"])
-ap.add_argument("--kokoro-voice", default="af_heart")
+ap.add_argument("--kokoro-voice", default=os.environ.get("KOKORO_VOICE", "am_adam"))
 ap.add_argument("--edge-voice", default=os.environ.get("EDGE_VOICE", "en-US-AndrewNeural"))
 o = ap.parse_args()
 adir = os.path.join(kit.STUDIO, "videos", o.slug, "audio"); os.makedirs(adir, exist_ok=True)
@@ -40,29 +40,33 @@ def edge():
 
 
 def kokoro():
-    import numpy as np, soundfile as sf
-    from kokoro import KPipeline
-    pipe = KPipeline(lang_code="a")
-    chunks = [np.asarray(a) for _, _, a in pipe(script_text(), voice=o.kokoro_voice, speed=1.0)]
+    """Free local voice (Kokoro-82M, onnx build: pip install kokoro-onnx soundfile). Default voice = am_adam."""
+    import urllib.request, soundfile as sf
+    from kokoro_onnx import Kokoro
+    cache = os.path.join(os.path.expanduser("~"), ".cache", "kokoro"); os.makedirs(cache, exist_ok=True)
+    base = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+    for f in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
+        if not os.path.exists(os.path.join(cache, f)):
+            print("downloading", f); urllib.request.urlretrieve(base + f, os.path.join(cache, f))
+    k = Kokoro(os.path.join(cache, "kokoro-v1.0.onnx"), os.path.join(cache, "voices-v1.0.bin"))
+    samples, sr = k.create(script_text(), voice=o.kokoro_voice, speed=1.0, lang="en-us")
     out = os.path.join(adir, "raw.wav")
-    sf.write(out, np.concatenate(chunks), 24000)
+    sf.write(out, samples, sr)
     return out
 
 
 res = None
-if o.engine in ("auto", "eleven"):
-    res = eleven()
-    if res is None and o.engine == "auto":
-        print("-> falling back to Kokoro")
-if res is None and o.engine in ("auto", "edge"):
+order = {"auto": ["eleven", "kokoro", "edge"], "eleven": ["eleven"], "kokoro": ["kokoro"], "edge": ["edge"]}[o.engine]
+for name in order:
     try:
-        res = edge()
+        res = {"eleven": eleven, "kokoro": kokoro, "edge": edge}[name]()
     except Exception as e:
-        print("Edge TTS failed:", e)
-    if res is None and o.engine == "auto":
-        print("-> falling back to Kokoro")
-if res is None and o.engine in ("auto", "kokoro"):
-    res = kokoro()
+        print(f"{name} failed: {e}")
+        res = None
+    if res:
+        print("voice engine used:", name)
+        break
+    print(f"{name} gave no voice" + (", trying the next one" if name != order[-1] else ""))
 if res is None:
     sys.exit("voice failed")
 for old in ("raw.mp3", "raw.wav"):                      # keep only the file just made so the next step picks it

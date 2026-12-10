@@ -75,11 +75,13 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Word,{FONT},150,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,9,3,5,20,20,20,1
+Style: Word,{FONT},150,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,12,4,5,20,20,20,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+NUMWORDS = set("zero one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty hundred thousand million billion first second third".split())
+EMPH = set(x.strip().upper() for x in os.environ.get("RBX_EMPHASIS", "").split(",") if x.strip())   # extra yellow words
 lines = []
 for i, w in enumerate(words):
     txt = re.sub(r"[^\w'$%,.]", "", w["word"]).strip(",.").upper()
@@ -87,8 +89,13 @@ for i, w in enumerate(words):
         continue
     s = 0.0 if i == 0 else w["start"] + LAG
     e = (words[i + 1]["start"] + LAG) if i + 1 < len(words) else w["end"] + 0.4
-    lines.append(f"Dialogue: 0,{ts(s)},{ts(e)},Word,,0,0,0,,{{\\pos(540,1607)}}{txt}")
-head = head.replace("{FONT}", kit.caption_font(CFG))
+    raw = w["word"]
+    emph = bool(re.search(r"\d", txt)) or txt.lower() in NUMWORDS or raw.rstrip().endswith(("?", "!")) or txt in EMPH
+    col = "\\1c&H00DDFF&" if emph else ""
+    pop = "\\fscx85\\fscy85\\t(0,90,\\fscx108\\fscy108)\\t(90,170,\\fscx100\\fscy100)"
+    lines.append(f"Dialogue: 0,{ts(s)},{ts(e)},Word,,0,0,0,,{{\\pos(540,1607){pop}{col}}}{txt}")
+FONTS = os.path.join(kit.STUDIO, "assets", "fonts")
+head = head.replace("{FONT}", "Lilita One" if os.path.exists(os.path.join(FONTS, "LilitaOne-Regular.ttf")) else kit.caption_font(CFG))
 open(os.path.join(vdir, "captions.ass"), "w", encoding="utf-8").write(head + "\n".join(lines) + "\n")
 
 # 3. mux
@@ -111,7 +118,7 @@ enc = ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p"
        "-movflags", "+faststart"]
 subprocess.run(base + (["-vf", LOOK] if LOOK else []) + enc + [os.path.join("out", "final_nocaptions.mp4")], check=True)
 if not o.no_captions:
-    subprocess.run(base + ["-vf", (LOOK + "," if LOOK else "") + "ass=captions.ass"] + enc + [os.path.join("out", "final.mp4")], check=True)
+    subprocess.run(base + ["-vf", (LOOK + "," if LOOK else "") + "ass=captions.ass:fontsdir=" + FONTS.replace("\\", "/").replace(":", "\\:")] + enc + [os.path.join("out", "final.mp4")], check=True)
 # 4. phone copy (under ~25 MB so it can be sent to a phone)
 src_v = os.path.join("out", "final.mp4" if not o.no_captions else "final_nocaptions.mp4")
 vbr = max(800, int(25 * 8 * 1024 / dur) - 160)

@@ -7,7 +7,7 @@ on:
       workers: {description: "parallel render workers (max 20 run at once)", default: "20"}
       samples: {description: "Cycles samples (4 = fast, 8 = cleaner)", default: "4"}
       pct:     {description: "render size % of 1080x1920 (67 = fast, 100 = full)", default: "67"}
-      voice:   {description: "voice engine: edge | kokoro | eleven | auto | none (none = silent, placeholder timing)", default: "edge"}
+      voice:   {description: "voice engine: auto (ElevenLabs -> free Adam voice -> Edge) | eleven | kokoro | edge | none (silent)", default: "auto"}
 
 env:
   SLUG: ${{ inputs.slug }}
@@ -18,25 +18,21 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: voice (TTS -> timestamps)
-        continue-on-error: true
+      - name: voice (ElevenLabs if a key is set, otherwise the free Adam voice) -> word timestamps
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVEN_VOICE_ID: ${{ secrets.ELEVEN_VOICE_ID }}
         run: |
-          if [ "${{ inputs.voice }}" != "none" ]; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
-            pip install -q numpy soundfile faster-whisper edge-tts
-            if [ "${{ inputs.voice }}" = "kokoro" ]; then
-              pip install -q torch --index-url https://download.pytorch.org/whl/cpu
-              pip install -q kokoro
+          if [ "${{ inputs.voice }}" = "none" ]; then
+            python3 engine/tools/fake_timing.py "$SLUG"
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+            pip install -q numpy soundfile faster-whisper edge-tts kokoro-onnx
+            if [ -n "$ELEVEN_VOICE_ID" ]; then
+              python3 -c "import json,os;p='engine/config.json';c=json.load(open(p)) if os.path.exists(p) else {};c['voice_id']=os.environ['ELEVEN_VOICE_ID'];json.dump(c,open(p,'w'))"
             fi
             bash scripts/make_voice.sh "$SLUG" "${{ inputs.voice }}"
-          fi
-      - name: fall back to placeholder timing if there is no voice
-        run: |
-          if [ ! -f "engine/videos/$SLUG/audio/voice.wav" ]; then
-            echo "NO VOICE -> placeholder timing, silent video"
-            python3 engine/tools/fake_timing.py "$SLUG"
+            test -f "engine/videos/$SLUG/audio/voice.wav" || { echo "::error::No voice was generated, stopping before the render"; exit 1; }
           fi
           ls -la engine/videos/$SLUG/audio
       - uses: actions/upload-artifact@v4
