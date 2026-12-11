@@ -25,3 +25,7 @@ Read `PHASES.md` and do **Phase 0** only. Then continue one phase at a time.
   before making this repo public; a private repo is the safe default.
 - Stories must be original: your own characters, sets and plots.
 - The kit's default music is a downloaded copyrighted track. Use music you have rights to.
+
+## Automatic stories, scheduling, upload
+See PHASES.md (Phase 5 and 6). Secrets used by the workflows: GEMINI_API_KEY, OPENROUTER_API_KEY (backup), ELEVENLABS_API_KEY,
+ELEVEN_VOICE_ID, VAULT_TOKEN (only if the vault repo is private), IG_USER_ID, IG_ACCESS_TOKEN, TIKTOK_ACCESS_TOKEN.

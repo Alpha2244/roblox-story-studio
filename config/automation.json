@@ -1,0 +1,16 @@
+{
+  "_readme": "Everything here is OFF. To turn a step on: set its flag to true AND (for the two scheduled workflows) uncomment the cron line in .github/workflows. Times are in audience_timezone. Peak windows are editable defaults: 2026 posting-time studies disagree, so check your own account analytics and adjust.",
+  "schedule_enabled": false,
+  "queue_for_upload": false,
+  "upload_enabled": false,
+  "dry_run": true,
+  "require_qa_pass": true,
+  "audience_timezone": "America/New_York",
+  "generate_hours_local": [13, 15],
+  "videos_per_day": 2,
+  "default_seconds": 60,
+  "platforms": {
+    "instagram": {"enabled": false, "peak_hours_local": [19, 21]},
+    "tiktok": {"enabled": false, "peak_hours_local": [18, 20], "privacy_level": "SELF_ONLY"}
+  }
+}

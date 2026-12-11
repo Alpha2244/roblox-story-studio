@@ -1,0 +1,34 @@
+name: scheduled-generate
+# Starts a new video a few hours before the posting peak. OFF by default:
+#   1) set "schedule_enabled": true (and "queue_for_upload": true) in config/automation.json
+#   2) remove the leading # from the two cron lines below
+on:
+  workflow_dispatch:
+    inputs:
+      force: {description: "ignore the clock (manual test); the on/off flags still apply", default: "true"}
+  # schedule:
+  #   - cron: "0 17,19 * * *"   # = 13:00 and 15:00 US Eastern in summer (12/14 in winter); edit with generate_hours_local
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: g
+        run: python3 engine/tools/automation_gate.py generate ${{ (github.event_name == 'workflow_dispatch' && inputs.force == 'true') && '--force' || '' }}
+  start:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SECONDS_=$(python3 -c "import json;print(json.load(open('config/automation.json')).get('default_seconds',60))")
+          gh workflow run render.yml -f generate_story=true -f queue=true -f seconds="$SECONDS_"

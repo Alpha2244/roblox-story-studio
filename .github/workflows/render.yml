@@ -1,16 +1,18 @@
 name: render-video
-# Parallel render of one video: voice -> plan -> N workers render frame slices -> merge, finish, download.
+# story (script from the vault blueprints) -> voice -> plan -> N parallel render workers -> merge, captions, QA -> video
 on:
   workflow_dispatch:
     inputs:
-      slug:    {description: "video folder under engine/videos", default: "test10"}
-      workers: {description: "parallel render workers (max 20 run at once)", default: "20"}
-      samples: {description: "Cycles samples (4 = fast, 8 = cleaner)", default: "4"}
-      pct:     {description: "render size % of 1080x1920 (67 = fast, 100 = full)", default: "67"}
-      voice:   {description: "voice engine: auto (ElevenLabs -> free Adam voice -> Edge) | eleven | kokoro | edge | none (silent)", default: "auto"}
-
-env:
-  SLUG: ${{ inputs.slug }}
+      generate_story: {description: "true = write a new story from the vault blueprints; false = use engine/videos/<slug> already in the repo (e.g. test10)", default: "true"}
+      slug:      {description: "video folder name (blank = auto name from the date)", default: ""}
+      idea:      {description: "optional premise for the story (blank = the AI picks one that fits the blueprints)", default: ""}
+      seconds:   {description: "target length in seconds", default: "60"}
+      workers:   {description: "parallel render workers (max 20 run at once)", default: "20"}
+      samples:   {description: "Cycles samples (4 = fast, 8 = cleaner)", default: "4"}
+      pct:       {description: "render size % of 1080x1920 (67 = fast, 100 = full)", default: "67"}
+      voice:     {description: "auto (ElevenLabs -> free Adam voice -> Edge) | eleven | kokoro | edge | none", default: "auto"}
+      vault_repo: {description: "repo that holds the reference vault", default: "Alpha2244/craftee-reference-vault"}
+      queue:     {description: "true = also file the finished video in the upload queue (needs config/automation.json queue_for_upload)", default: "false"}
 
 jobs:
   blender-cache:
@@ -27,11 +29,53 @@ jobs:
         if: steps.c.outputs.cache-hit != 'true'
         run: BLENDER_VERSION=5.3.1 BLENDER_DOWNLOAD_ONLY=1 BLENDER_TARBALL=$PWD/blender.tar.xz bash scripts/install_blender.sh
 
-  voice:
+  story:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    outputs:
+      slug: ${{ steps.n.outputs.slug }}
     steps:
       - uses: actions/checkout@v4
+      - id: n
+        run: |
+          S="${{ inputs.slug }}"
+          if [ -z "$S" ]; then S="auto_$(date -u +%Y%m%d_%H%M)"; fi
+          echo "slug=$S" >> "$GITHUB_OUTPUT"
+      - name: write the story (blueprints from the vault -> script, shots, title, SEO)
+        if: inputs.generate_story == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+        run: |
+          SLUG="${{ steps.n.outputs.slug }}"
+          URL="https://github.com/${{ inputs.vault_repo }}.git"
+          if [ -n "$VAULT_TOKEN" ]; then URL="https://x-access-token:${VAULT_TOKEN}@github.com/${{ inputs.vault_repo }}.git"; fi
+          git clone -q --depth 1 --filter=blob:none --sparse "$URL" vault_repo
+          git -C vault_repo sparse-checkout set vault/blueprints vault/transcripts
+          python3 engine/tools/story_gen.py "$SLUG" --idea "${{ inputs.idea }}" --seconds "${{ inputs.seconds }}" --vault vault_repo
+          python3 engine/tools/story_to_shots.py "$SLUG"
+          cat "engine/videos/$SLUG/script.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: story
+          path: |
+            engine/videos/${{ steps.n.outputs.slug }}/script.txt
+            engine/videos/${{ steps.n.outputs.slug }}/story.json
+            engine/videos/${{ steps.n.outputs.slug }}/meta.json
+            engine/videos/${{ steps.n.outputs.slug }}/shots.py
+          retention-days: 3
+
+  voice:
+    needs: story
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SLUG: ${{ needs.story.outputs.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: story, path: "engine/videos/${{ needs.story.outputs.slug }}"}
       - name: voice (ElevenLabs if a key is set, otherwise the free Adam voice) -> word timestamps
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
@@ -53,30 +97,34 @@ jobs:
         with:
           name: audio
           path: |
-            engine/videos/${{ inputs.slug }}/audio/voice.wav
-            engine/videos/${{ inputs.slug }}/audio/words.json
-            engine/videos/${{ inputs.slug }}/audio/sentences.json
+            engine/videos/${{ needs.story.outputs.slug }}/audio/voice.wav
+            engine/videos/${{ needs.story.outputs.slug }}/audio/words.json
+            engine/videos/${{ needs.story.outputs.slug }}/audio/sentences.json
           if-no-files-found: ignore
           retention-days: 1
 
   plan:
-    needs: voice
+    needs: [story, voice]
     runs-on: ubuntu-latest
+    env:
+      SLUG: ${{ needs.story.outputs.slug }}
     outputs:
       matrix: ${{ steps.p.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: audio, path: "engine/videos/${{ inputs.slug }}/audio"}
+        with: {name: audio, path: "engine/videos/${{ needs.story.outputs.slug }}/audio"}
       - id: p
         run: |
           M=$(python3 engine/tools/chunk_plan.py "$SLUG" "${{ inputs.workers }}")
           echo "matrix=$M" >> "$GITHUB_OUTPUT"
 
   render:
-    needs: [plan, blender-cache]
+    needs: [story, plan, blender-cache]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      SLUG: ${{ needs.story.outputs.slug }}
     strategy:
       fail-fast: true
       max-parallel: 20
@@ -84,7 +132,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: audio, path: "engine/videos/${{ inputs.slug }}/audio"}
+        with: {name: story, path: "engine/videos/${{ needs.story.outputs.slug }}"}
+      - uses: actions/download-artifact@v4
+        with: {name: audio, path: "engine/videos/${{ needs.story.outputs.slug }}/audio"}
       - name: libs
         run: |
           sudo apt-get update -qq
@@ -118,13 +168,20 @@ jobs:
           retention-days: 1
 
   finish:
-    needs: [plan, render, blender-cache]
+    needs: [story, plan, render, blender-cache]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      SLUG: ${{ needs.story.outputs.slug }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: audio, path: "engine/videos/${{ inputs.slug }}/audio"}
+        with: {name: story, path: "engine/videos/${{ needs.story.outputs.slug }}"}
+      - uses: actions/download-artifact@v4
+        with: {name: audio, path: "engine/videos/${{ needs.story.outputs.slug }}/audio"}
       - uses: actions/download-artifact@v4
         with: {pattern: "chunk-*", merge-multiple: true, path: chunks}
       - uses: actions/cache/restore@v4
@@ -135,7 +192,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 libxext6 ffmpeg
-          pip install -q numpy pillow
+          pip install -q numpy pillow requests
           BLENDER_VERSION=5.3.1 BLENDER_TARBALL=$PWD/blender.tar.xz bash scripts/install_blender.sh
       - name: merge slices, upscale, quick preview (always produced)
         run: |
@@ -151,18 +208,50 @@ jobs:
             ffmpeg -v error -y -i raw.mp4 -vf "scale=1080:1920:flags=lanczos,unsharp=5:5:1.0:5:5:0.0,eq=contrast=1.15:saturation=1.3:gamma=0.95" \
               -c:v libx264 -crf 17 -pix_fmt yuv420p out/preview_no_captions.mp4
           fi
+      - name: frame QA (blocked camera / empty frames)
+        id: qa
+        run: |
+          python3 engine/tools/qa_frames.py engine/videos/$SLUG/frames out/qa_report.json | tee qa.txt
+          if grep -q '"ok": false' qa.txt; then echo "::warning::QA found a run of empty frames, see qa_report.json"; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+          echo "QA: $(cat qa.txt)" >> "$GITHUB_STEP_SUMMARY"
       - name: finish (sound effects + word captions + final mix)
         continue-on-error: true
         run: |
           export BLENDER=$HOME/blender/blender RBX_ENGINE=CYCLES RBX_UPSCALE=1080:1920
+          export RBX_EMPHASIS="$(python3 -c "import json;print(','.join(json.load(open('engine/videos/$SLUG/meta.json')).get('keys') or []))" 2>/dev/null)"
           cd engine
           set -o pipefail
           { python3 tools/blend.py "$SLUG" cues && python3 tools/finish.py "$SLUG" --no-music; } 2>&1 | tee ../out/finish_log.txt
           cp videos/$SLUG/out/final.mp4 ../out/final.mp4
+      - name: keep the story files with the video
+        run: |
+          cp engine/videos/$SLUG/meta.json out/meta.json 2>/dev/null || true
+          cp engine/videos/$SLUG/script.txt out/script.txt 2>/dev/null || true
+          { echo "### ${SLUG}"; python3 -c "import json;m=json.load(open('out/meta.json'));print('**Title:**',m.get('title'));print();print('**Caption:**',m.get('caption'))" 2>/dev/null; } >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         with:
           name: video
           path: |
             out/*.mp4
             out/*.txt
+            out/*.json
           retention-days: 3
+      - name: file in the upload queue (only if switched on in config/automation.json)
+        if: inputs.queue == 'true'
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          cfg = json.load(open("config/automation.json"))
+          qa_ok = "${{ steps.qa.outputs.ok }}" == "true"
+          if not cfg.get("queue_for_upload"):
+              print("queue_for_upload is false -> nothing queued"); sys.exit(0)
+          if cfg.get("require_qa_pass", True) and not qa_ok:
+              print("QA failed -> not queued"); sys.exit(0)
+          if not os.path.exists("out/final.mp4"):
+              print("no final.mp4 -> not queued"); sys.exit(0)
+          slug = os.environ["SLUG"]
+          title = json.load(open("out/meta.json")).get("title", slug)[:90]
+          subprocess.run(["gh", "release", "create", f"queue-{slug}", "out/final.mp4", "out/meta.json", "--prerelease",
+                          "--title", title, "--notes", "queued for upload"], check=True)
+          print("queued", slug)
+          PY

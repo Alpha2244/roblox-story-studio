@@ -48,3 +48,18 @@ Finish: sharpen + contrast 1.15 + saturation 1.3 + gamma 0.95 (ffmpeg, before ca
 ## Phase 3 status
 `engine/videos/test10/` is written: script.txt (36 words, ~8.5-9 s), shots.py (9 shots: flower shop, classroom, street),
 placeholder timing. NOT yet run in Blender. Run the Phase 3 cells (3a preview, 3b voice), fix whatever fails.
+
+
+## Phase 5 status - automatic story making (built, first run pending)
+render-video now starts with a `story` job: it takes a blueprint, hooks and reference narration from the vault repo
+(Alpha2244/craftee-reference-vault, only blueprints + transcripts are fetched), asks Gemini (OpenRouter as backup) for a
+story, validates it and writes script.txt, story.json, meta.json (title, caption, hashtags, SEO, yellow-caption words) and a
+generated shots.py. Needs the repo secret GEMINI_API_KEY (and optionally OPENROUTER_API_KEY, VAULT_TOKEN if the vault goes private).
+Run it: Actions -> render-video -> generate_story = true. Use generate_story = false to render a hand-made video like test10.
+Supported sets today: flower shop, classroom (2 desks), street. More sets = more entries in tools/story_to_shots.py.
+A frame QA step (tools/qa_frames.py) flags runs of empty frames (blocked camera).
+
+## Phase 6 status - scheduling and upload (built, everything OFF)
+config/automation.json holds every switch (all false, dry_run true). Workflows scheduled-generate and publish-queue have their
+cron lines commented out. tools/publish.py (Instagram Reels, TikTok) is untested against the real APIs. Turn on only after one
+real video has been approved and one manual post has been checked.

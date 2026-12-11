@@ -1,0 +1,44 @@
+name: publish-queue
+# Posts the oldest queued video during a peak hour. OFF by default:
+#   1) set "upload_enabled": true and enable a platform in config/automation.json (keep "dry_run": true for the first runs)
+#   2) add the secrets (Instagram: IG_USER_ID, IG_ACCESS_TOKEN; TikTok: TIKTOK_ACCESS_TOKEN)
+#   3) remove the leading # from the cron line below
+on:
+  workflow_dispatch:
+    inputs:
+      force: {description: "ignore the clock (manual test); the on/off flags still apply", default: "true"}
+  # schedule:
+  #   - cron: "5 22,0,2 * * *"   # = 18:05, 20:05, 22:05 US Eastern in summer; edit with each platform's peak_hours_local
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: g
+        run: python3 engine/tools/automation_gate.py publish ${{ (github.event_name == 'workflow_dispatch' && inputs.force == 'true') && '--force' || '' }}
+      - name: take the oldest queued video
+        id: q
+        if: steps.g.outputs.run == 'true'
+        run: |
+          TAG=$(gh release list --limit 50 --json tagName,isPrerelease,createdAt --jq '[.[] | select(.isPrerelease and (.tagName|startswith("queue-")))] | sort_by(.createdAt) | .[0].tagName // empty')
+          if [ -z "$TAG" ]; then echo "queue is empty"; echo "tag=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          gh release download "$TAG" -p final.mp4 -p meta.json
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: post
+        if: steps.q.outputs.tag != '' && steps.g.outputs.run == 'true'
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
+        run: |
+          pip install -q requests
+          LIVE=""; if [ "${{ inputs.force }}" != "true" ]; then LIVE="--live"; fi
+          python3 engine/tools/publish.py --video final.mp4 --meta meta.json --platforms "${{ steps.g.outputs.platforms }}" $LIVE
+      - name: mark as posted
+        if: steps.q.outputs.tag != '' && steps.g.outputs.run == 'true' && inputs.force != 'true'
+        run: gh release edit "${{ steps.q.outputs.tag }}" --prerelease=false --title "POSTED ${{ steps.q.outputs.tag }}"
