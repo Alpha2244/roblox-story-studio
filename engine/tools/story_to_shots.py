@@ -11,6 +11,7 @@ from rbx import story
 from rbx.story import *
 import math, os, random
 from mathutils import Vector
+from rbx import spec_world
 
 V = Video(__file__)
 story.bind(V)
@@ -29,7 +30,7 @@ YAW_JITTER = (-16, 14, 0, 24, -24)
 def mkchar(name, t0, t1, expr):
     c = CAST[name]
     return story._live(chars.Char(name, skin=c["skin"], shirt=c["shirt"], pants=c["pants"], hair=c["hair"],
-                                  hair_color=c["hair_color"], face=c["face_style"]), t0, t1, expr)
+                                  hair_color=c["hair_color"], face=c["face_style"], scale=float(c.get("scale", 1.0))), t0, t1, expr)
 
 
 def stage_pos(setname, slot):
@@ -40,33 +41,62 @@ def stage_pos(setname, slot):
     return None
 
 
-def solve_cam(setname, target, yaw, dist):
-    """Camera position for (target, yaw, dist); shrink the distance until it is inside the set's bounds."""
-    x0, x1, y0, y1 = BOUNDS[setname]
-    d = dist
-    while d > 2.4:
-        cx = target[0] + d * math.sin(math.radians(yaw)); cy = target[1] - d * math.cos(math.radians(yaw))
-        if x0 <= cx <= x1 and y0 <= cy <= y1:
-            break
-        d *= 0.92
-    return d
+def _clear(cx, cy, tgt, avoid):
+    """True when the camera is not inside a prop footprint and no prop stands between it and the subject."""
+    for (a0, a1, b0, b1) in avoid:
+        if a0 <= cx <= a1 and b0 <= cy <= b1:
+            return False
+    for k in range(1, 19):                                   # sample the line of sight up to 90% of the way
+        px, py = cx + (tgt[0] - cx) * k / 20.0, cy + (tgt[1] - cy) * k / 20.0
+        for (a0, a1, b0, b1) in avoid:
+            if a0 <= px <= a1 and b0 <= py <= b1:
+                return False
+    return True
+
+
+def solve_cam(bounds, target, yaw, dist, avoid=()):
+    """Pick a camera for (target, yaw, dist): inside the set, clear of props, with a clear line of sight.
+    Tries the wanted angle first, then other angles up to 50 degrees away; shrinks the distance if needed.
+    Returns (distance, yaw)."""
+    x0, x1, y0, y1 = bounds
+    for dy in (0, 25, -25, 50, -50):
+        d = dist
+        while d > 2.4:
+            cx = target[0] + d * math.sin(math.radians(yaw + dy)); cy = target[1] - d * math.cos(math.radians(yaw + dy))
+            if x0 <= cx <= x1 and y0 <= cy <= y1 and _clear(cx, cy, target, avoid):
+                return d, yaw + dy
+            d *= 0.92
+    for dy in (0, 25, -25, 50, -50):                         # no clear line of sight anywhere: at least stay outside the props
+        d = dist
+        while d > 2.4:
+            cx = target[0] + d * math.sin(math.radians(yaw + dy)); cy = target[1] - d * math.cos(math.radians(yaw + dy))
+            if x0 <= cx <= x1 and y0 <= cy <= y1 and not any(a0 <= cx <= a1 and b0 <= cy <= b1 for (a0, a1, b0, b1) in avoid):
+                return d, yaw + dy
+            d *= 0.92
+    return 2.6, yaw
 
 
 def make_shot(i, sh):
     def fn(t0, t1):
         st, subj = sh["set"], sh["subject"]
+        info = None
         if st == "shop":
             world((0.9, 0.85, 0.9), 0.5); W2.flower_shop()
         elif st == "classroom":
             class_scene(t0, t1, kids=6)
-        else:
+        elif st == "street":
             town_scene()
+        else:
+            info = spec_world.build_set(SETS[st])          # any other location: built from its recipe
         actors = {}
         for name, slot in sh["slots"].items():
             expr = sh["face"] if name == subj else "smile"
             ch = mkchar(name, t0, t1, expr)
             if st == "classroom":
                 W.sit(ch, t0, E_DESK if slot == "desk_a" else L_DESK)
+            elif info:
+                x, y, z, rot = info["slots"][slot]
+                ch.pose(t0, loc=(x, y, z), rot=rot)
             else:
                 x, y, z = stage_pos(st, slot)
                 ch.pose(t0, loc=(x, y, z), rot=0)
@@ -84,15 +114,20 @@ def make_shot(i, sh):
         # ---- camera
         cam, kind, move = Cam(), sh["cam"], sh["move"]
         lens = LENS[kind]
+        sc_ = float(CAST[subj].get("scale", 1.0))
+        bounds, avoid = (info["bounds"], info["avoid"]) if info else (BOUNDS[st], ())
         if st == "classroom":
             seat = E_SEAT if slot == "desk_a" else L_SEAT
             tgt = up(seat, 4.4 if kind != "ws" else 3.2); yaw = 196
+        elif info:
+            x, y, z, rot = info["slots"][slot]; tgt = (x, y, z + (FH if kind != "ws" else 3.2) * sc_); yaw = YAW_JITTER[i % 5]
         elif st == "shop":
             x, y, z = SHOP[slot]; tgt = (x, y, z + (FH if kind != "ws" else 3.2)); yaw = YAW_JITTER[i % 5]
         else:
             x, y, z = STREET[slot] if not walking else STREET[sh["walk"][0]]
             tgt = (x, y, z + (FH if kind != "ws" else 3.2)); yaw = YAW_JITTER[i % 5]
-        d = solve_cam(st, tgt, yaw, DIST[kind] * 1.2) / 1.2      # the push starts at 1.15x and the orbit swings +-24 deg: keep the farthest point inside the set
+        d, yaw = solve_cam(bounds, tgt, yaw, DIST[kind] * max(1.0, sc_) * 1.2, avoid)   # the push starts at 1.15x and the orbit swings +-24 deg: keep the farthest point inside
+        d = d / 1.2
         if walking and move == "track":
             cam.track(A, t0, t1, offset=(1.5, -max(5.0, min(d, 9.0)), 1.5), look_up=4.0, lens=lens)
         elif move == "orbit":
@@ -120,7 +155,8 @@ def build(slug):
     story = json.load(open(os.path.join(vdir, "story.json"), encoding="utf-8"))
     head = '"""AUTO-GENERATED by tools/story_to_shots.py from story.json. Edit story.json and regenerate, or edit this file by hand."""\n'
     body = head + "STORY = " + pprint.pformat({"shots": story["shots"]}, width=150, sort_dicts=False) + "\nCAST = " + \
-        pprint.pformat(story["cast"], width=150, sort_dicts=False) + "\n" + TEMPLATE   # repr, not JSON: null/true would be invalid Python
+        pprint.pformat(story["cast"], width=150, sort_dicts=False) + "\nSETS = " + \
+        pprint.pformat(story.get("sets") or {}, width=150, sort_dicts=False) + "\n" + TEMPLATE   # repr, not JSON: null/true would be invalid Python
     open(os.path.join(vdir, "shots.py"), "w", encoding="utf-8").write(body)
     print(f"wrote videos/{slug}/shots.py ({len(story['shots'])} shots)")
 

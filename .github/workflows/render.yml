@@ -6,7 +6,7 @@ on:
       generate_story: {description: "true = write a new story from the vault blueprints; false = use engine/videos/<slug> already in the repo (e.g. test10)", default: "true"}
       slug:      {description: "video folder name (blank = auto name from the date)", default: ""}
       idea:      {description: "optional premise for the story (blank = the AI picks one that fits the blueprints)", default: ""}
-      seconds:   {description: "target length in seconds", default: "60"}
+      seconds:   {description: "target length in seconds (50-70, never longer than 70)", default: "65"}
       workers:   {description: "parallel render workers (max 20 run at once)", default: "20"}
       samples:   {description: "Cycles samples (4 = fast, 8 = cleaner)", default: "4"}
       pct:       {description: "render size % of 1080x1920 (67 = fast, 100 = full)", default: "67"}
@@ -91,6 +91,14 @@ jobs:
             fi
             bash scripts/make_voice.sh "$SLUG" "${{ inputs.voice }}"
             test -f "engine/videos/$SLUG/audio/voice.wav" || { echo "::error::No voice was generated, stopping before the render"; exit 1; }
+            python3 - <<'PY'
+          import json, os, sys
+          w = json.load(open(f"engine/videos/{os.environ['SLUG']}/audio/words.json"))
+          end = w[-1]["end"]
+          print(f"narration length: {end:.1f} s")
+          if end > 72:
+              print(f"::error::The narration is {end:.0f} s. Videos must stay under 70 s. Lower 'seconds' or rerun."); sys.exit(1)
+          PY
           fi
           ls -la engine/videos/$SLUG/audio
       - uses: actions/upload-artifact@v4

@@ -63,3 +63,17 @@ A frame QA step (tools/qa_frames.py) flags runs of empty frames (blocked camera)
 config/automation.json holds every switch (all false, dry_run true). Workflows scheduled-generate and publish-queue have their
 cron lines commented out. tools/publish.py (Instagram Reels, TikTok) is untested against the real APIs. Turn on only after one
 real video has been approved and one manual post has been checked.
+
+
+## Update: any location, any object, 70 s cap
+- Locations: the story may use ready-made sets (flower shop, classroom, street) AND any number of new ones. For each new
+  location the story generator writes a recipe (room or outdoor, size, mood, floor, walls, props with regions). rbx/spec_world.py
+  builds it from blocks. 45 prop kinds are built in (table, tree, house, safe, pit, campfire, car...). Anything else becomes a
+  "custom prop" made of boxes/cylinders/spheres, or a plain block of the asked color. Tested in real Blender: gold room, backyard
+  with pit and house, bakery, night forest; 93 random broken recipes built with 0 failures.
+- Characters: any colors / hair / face style, and a scale (0.4 tiny to 2.5 giant).
+- Cameras: solved per shot inside the set, kept clear of props (position AND line of sight).
+- Length: videos are 50-70 s (default 65). The generator asks again if the script is too long, trims as a last resort, and
+  the voice step fails if the narration is over 72 s.
+- Limits: everything is made of blocks in the Roblox style. Organic or very detailed things (a dragon, a real face on a poster)
+  become simple block approximations. Characters are the kit's blocky characters; new body shapes are not supported yet.

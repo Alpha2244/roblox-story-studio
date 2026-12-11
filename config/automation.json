@@ -8,7 +8,7 @@
   "audience_timezone": "America/New_York",
   "generate_hours_local": [13, 15],
   "videos_per_day": 2,
-  "default_seconds": 60,
+  "default_seconds": 65,
   "platforms": {
     "instagram": {"enabled": false, "peak_hours_local": [19, 21]},
     "tiktok": {"enabled": false, "peak_hours_local": [18, 20], "privacy_level": "SELF_ONLY"}
