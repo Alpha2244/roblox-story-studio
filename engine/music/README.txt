@@ -1,0 +1,1 @@
+Put ONE royalty-free background track here (.mp3/.wav/.m4a). The workflow mixes it under the voice automatically.\nOnly use music you have the rights to. If this folder has no track, videos are made without music.\n

@@ -6,6 +6,5 @@ engine/videos/*/preview/
 engine/videos/*/out/
 engine/videos/*/audio/raw.*
 engine/videos/*/render_log_*.txt
-engine/music/
 __pycache__/
 *.pyc

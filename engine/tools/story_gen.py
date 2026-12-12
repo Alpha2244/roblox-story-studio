@@ -85,57 +85,85 @@ def vault_context(vault):
     return ctx
 
 
-def build_prompt(ctx, idea, seconds, retry_note=""):
+def vocab_block():
     gest, faces = kit_vocab()
-    seconds = max(MIN_SECONDS, min(int(seconds), MAX_SECONDS))
-    words = int(seconds * WPS)
-    shots = max(8, int(seconds * 0.9))
-    return f"""You write one viral Roblox-style story short (9:16) as a JSON shot plan.
-
-LENGTH: the finished video must be {seconds - 5}-{seconds} seconds and NEVER longer than {MAX_SECONDS} seconds.
-That is about {words - 20} spoken words at most {words} in total, in about {shots} shots (4-6 words of narration per shot).
-{retry_note}
-The narration across all shots, read in order, must be ONE continuous story told in first person or by a narrator.
-STRUCTURE: shot 1 is a hook that makes a stranger stay (result-first, a strange rule, or a conflict); then escalation; a twist or payoff near the end; the last shot is a punchy button.
-PREMISE: {idea or "invent one that fits the reference structure below"}
-
-REFERENCE BLUEPRINT (structure/pacing of a reel that performed - borrow the SHAPE, never the plot or wording):
-{ctx['blueprint'] or '(none supplied)'}
-
-REFERENCE HOOKS (style only, do not reuse): {json.dumps(ctx['hooks'])}
-REFERENCE NARRATION (style only, do not reuse): {json.dumps([x[:500] for x in ctx['scripts']])}
-
-WHAT YOU CAN FILM - the story may happen ANYWHERE; you describe each location and the renderer builds it from blocks:
+    return f"""WHAT YOU CAN FILM - the story may happen ANYWHERE; you describe each location and the renderer builds it from blocks:
  1. Ready-made locations (name them in "set"): "shop" (flower shop, slots {SETS['shop']}), "classroom" (2 seated desks {SETS['classroom']}), "street" (school street, slots {SETS['street']}).
  2. YOUR OWN locations: put each one under "sets" with a short CamelCase name, and use that name in a shot's "set". Up to 6 of them. Recipe:
     {{"kind":"room"|"outdoor", "size":[width,depth,height] (room about 26,26,13; outdoor about 70,70),
       "mood":{MOODS}, "floor":{{"style":{FLOORS},"color":"#hex"}}, "walls":{{"color":"#hex"}}, "windows":false,
       "props":[{{"kind":<one of {prop_kinds()} or the name of a custom prop>,"region":{REGIONS},"count":1,"color":"#hex","scale":1.0}}]}}
-    Characters in these locations stand on the slots {SPEC_SLOTS} (center is the middle of the stage; keep 'region' props off the middle: use back_wall, left_wall, right_wall, midback, corners, ring, front_left, front_right).
- 3. YOUR OWN objects: anything not in the prop list (a jar of dirt, a golden toilet, a rocket...) goes in "custom_props": {{"JarOfDirt": {{"parts":[{{"shape":"cyl","size":[0.8,1.6],"pos":[0,0,0.8],"color":"#7a5a3a"}},{{"shape":"box","size":[1.2,1.2,0.3],"pos":[0,0,1.7],"color":"#cccccc","metal":true}}]}}}}
+    Characters in these locations stand on the slots {SPEC_SLOTS} (center is the middle of the stage; keep props off the middle: use back_wall, left_wall, right_wall, midback, corners, ring, front_left, front_right).
+ 3. YOUR OWN objects: anything not in the prop list (a jar of dirt, a golden toilet, a rocket...) goes in "custom_props": {{"ObjectName": {{"parts":[{{"shape":"cyl","size":[radius,height],"pos":[x,y,z],"color":"#hex"}},{{"shape":"box","size":[x,y,z],"pos":[x,y,z],"color":"#hex","metal":true}}]}}}}
     shapes: box (size [x,y,z]), cyl (size [radius,height]), sphere (size [radius] or [radius,_,z-stretch]); pos is [x,y,z] with z up from the floor; optional rot [deg,deg,deg], metal, glow. Then use the object's name as a prop "kind".
     Sizes: a character is about 5 tall; a table 3; a door 8; a tree 9.
- cam: {CAMS}   (ecu = extreme close-up on the face ... ws = wide)     move: {MOVES}   (track only for a walking character on the street)
+ cam: {CAMS}   (ecu = extreme close-up on the face, cu, mcu, ms = medium shot with the people and the place, ws = wide shot of the whole place)     move: {MOVES}   (track only for a walking character on the street)
  anim (gesture of the subject): {gest}
  face (expression of the subject): {faces}
  hair: {HAIR}   face_style: {FACE_STYLES}   colors are hex like "#f09a3c"   scale: 1.0 normal, 0.5 tiny, 2.0 giant (optional per character)
- sfx names: {sfx_names()}
+ sfx names: {sfx_names()}"""
 
-RULES
- - 2-5 named characters in the cast; give each a clear look (shirt/pants colors that contrast, hair, face_style).
+
+def shot_rules():
+    return f"""SHOT RULES
  - Every shot: set, subject (a cast name), slots (cast name -> slot in that set, subject included, max 3 characters, classroom max 2), cam, move, anim, face, text, sfx (0-2 names).
- - Vary set and cam from shot to shot; never repeat the same cam three times in a row. Use at least 3 different locations in a 60 s video.
- - Street only: optional "walk": ["road_l","road_r"] makes the subject walk between two slots during the shot.
- - text: plain words, no emojis, no stage directions. Numbers as digits.
- - "keys": 6-12 words from the narration that deserve yellow emphasis captions.
+ - 4-6 words of narration per shot, so each shot lasts about one second. Cut often.
+ - CAMERA VARIETY IS REQUIRED: at least one third of the shots must be "ms" or "ws" (show the place and several characters), never more than two close shots (ecu/cu/mcu) in a row, use all five cam types, and mix all moves (push, crash, orbit, drift).
+ - Put 2-3 characters in a shot whenever the story has them together (use ms/ws for those).
+ - Change location often; every location named in the plan must appear.
+ - text: plain words, no emojis, no stage directions. Numbers as digits."""
+
+
+def build_plan_prompt(ctx, idea, seconds, n_acts):
+    seconds = max(MIN_SECONDS, min(int(seconds), MAX_SECONDS))
+    words = int(seconds * WPS * 0.97)
+    per = words // n_acts
+    return f"""You plan one viral Roblox-style story short (9:16, {seconds} seconds, about {words} spoken words) as a JSON plan. Do NOT write the shots yet.
+
+The finished video is {seconds - 5}-{seconds} seconds and NEVER longer than {MAX_SECONDS}. The narration is ONE continuous story told by a narrator or in first person.
+STRUCTURE: act 1 is a hook that makes a stranger stay (result-first, a strange rule, or a conflict); then escalation; a twist or payoff near the end; the last act ends with a punchy button.
+PREMISE: {idea or "invent one that fits the reference structure below"}
+
+REFERENCE BLUEPRINT (structure/pacing of a reel that performed - borrow the SHAPE, never the plot or wording):
+{ctx['blueprint'] or '(none supplied)'}
+REFERENCE HOOKS (style only, do not reuse): {json.dumps(ctx['hooks'])}
+REFERENCE NARRATION (style only, do not reuse): {json.dumps([x[:500] for x in ctx['scripts']])}
+
+{vocab_block()}
+
+PLAN RULES
+ - 3-5 named characters in the cast, each with a clear look; and 3-5 locations (ready-made and/or your own recipes) that fit the story. A mix of rooms and outdoor places.
+ - Exactly {n_acts} acts. Each act has: "name", "summary" (what happens, 2 sentences), "words" (about {per}; all acts together about {words}), "locations" (names of the places used).
+ - "keys": 8-12 words from the story that deserve yellow emphasis captions.
  - SEO: title (max 70 chars, curiosity + keyword), 3 title_variants, caption (one hook line + hashtags), 8-12 hashtags (no spaces), description (2 sentences using the main keywords), 12 keywords.
 
 OUTPUT ONLY JSON:
 {{"title":"","title_variants":["","",""],"caption":"","hashtags":["#roblox"],"description":"","keywords":[""],"keys":[""],
- "cast":{{"Name":{{"skin":"#f2dbc6","shirt":"#f09a3c","pants":"#3b4a6a","hair":"short","hair_color":"#5a3a22","face_style":"hero","scale":1.0}}}},
- "sets":{{"GoldenRoom":{{"kind":"room","size":[26,26,13],"mood":"golden","floor":{{"style":"checker","color":"#f2c14e","color2":"#c8962a"}},"walls":{{"color":"#e8c870"}},"props":[{{"kind":"safe","region":"back_wall","count":2,"color":"#6a7078"}}]}}}},
+ "cast":{{"<Name>":{{"skin":"#f2dbc6","shirt":"#hex","pants":"#hex","hair":"short","hair_color":"#hex","face_style":"hero","scale":1.0}}}},
+ "sets":{{"<CamelCaseName>":{{"kind":"room","size":[26,26,13],"mood":"day","floor":{{"style":"planks","color":"#hex"}},"walls":{{"color":"#hex"}},"props":[{{"kind":"table","region":"back_wall","count":1,"color":"#hex"}}]}}}},
  "custom_props":{{}},
- "shots":[{{"set":"shop","subject":"Name","slots":{{"Name":"counter_c"}},"cam":"cu","move":"crash","anim":"wave","face":"happy","text":"I'm Alex, and I own a flower shop.","sfx":["whoosh"]}}]}}"""
+ "acts":[{{"name":"Hook","summary":"","words":{per},"locations":["<place>"]}}]}}"""
+
+
+def build_act_prompt(plan, i, n_acts, words, prev_tail, shots_n, retry_note=""):
+    act = plan["acts"][i]
+    sets_desc = {k: {"kind": v["kind"], "mood": v["mood"], "props": sorted({e["kind"] for e in v["props"]})} for k, v in plan["sets"].items()}
+    nxt = plan["acts"][i + 1]["summary"] if i + 1 < n_acts else "(this is the last act: end with a punchy button)"
+    return f"""You write the shots for ONE act of a Roblox-style story short. Return JSON only.
+
+STORY: {plan.get('title')}
+CAST: {json.dumps(plan['cast'])}
+LOCATIONS: ready-made: shop {SETS['shop']}, classroom {SETS['classroom']}, street {SETS['street']}; recipe-built: {json.dumps(sets_desc)} (their slots: {SPEC_SLOTS})
+ACT {i + 1} of {n_acts} - {act.get('name')}: {act.get('summary')}
+PLACES FOR THIS ACT: {act.get('locations')}
+WHAT CAME JUST BEFORE (continue the narration smoothly): {json.dumps(prev_tail) if prev_tail else '(this is the opening: shot 1 is the hook)'}
+WHAT COMES NEXT: {nxt}
+
+WRITE EXACTLY {shots_n} shots with about {words} words of narration in total ({words - 6}-{words + 6}). {retry_note}
+{shot_rules()}
+{vocab_block()}
+
+OUTPUT ONLY JSON: {{"shots":[{{"set":"<a location name>","subject":"<cast name>","slots":{{"<cast name>":"<slot>"}},"cam":"ms","move":"push","anim":"idle","face":"happy","text":"<4-6 words>","sfx":[]}}]}}"""
 
 
 # ------------------------------------------------------------------ model calls
@@ -161,7 +189,7 @@ def call_gemini(prompt):
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
                 r = http_json(url, {"contents": [{"parts": [{"text": prompt}]}],
-                                    "generationConfig": {"temperature": 0.95, "responseMimeType": "application/json"}})
+                                    "generationConfig": {"temperature": 0.95, "responseMimeType": "application/json", "maxOutputTokens": 8192}})
                 return parse_json(r["candidates"][0]["content"]["parts"][0]["text"]), f"gemini:{model}"
             except urllib.error.HTTPError as e:
                 print(f"gemini {model} HTTP {e.code}", e.read().decode()[:200])
@@ -181,7 +209,7 @@ def call_openrouter(prompt):
     try:
         r = http_json("https://openrouter.ai/api/v1/chat/completions",
                       {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.95,
-                       "response_format": {"type": "json_object"}}, {"Authorization": f"Bearer {key}"})
+                       "max_tokens": 8192, "response_format": {"type": "json_object"}}, {"Authorization": f"Bearer {key}"})
         return parse_json(r["choices"][0]["message"]["content"]), f"openrouter:{model}"
     except Exception as e:
         print("openrouter failed:", str(e)[:200])
@@ -315,6 +343,7 @@ def clean(story, max_words=None):
                       "sfx": [x for x in (raw.get("sfx") or [])[:2] if x in sfx_ok]})
     if len(shots) < 4:
         raise ValueError("model returned too few usable shots")
+    shots = split_long(shots)
     if max_words:                                  # hard length cap: too long -> ask again (caller), last resort trims the middle
         total = sum(len(x["text"].split()) for x in shots)
         if total > max_words:
@@ -354,6 +383,60 @@ def offline_story():
                 {"set": "street", "subject": "Max", "slots": {"Max": "road_c", "Alex": "road_l"}, "cam": "ms", "move": "push", "anim": "idle", "face": "joy", "text": "Why? Because I love them.", "sfx": ["aww"]}]}
 
 
+def split_long(shots, maxw=9, target=5):
+    """A shot with more than `maxw` words becomes several shots of about `target` words (same place/people, other camera)."""
+    out = []
+    for sh in shots:
+        words = sh["text"].split()
+        if len(words) <= maxw:
+            out.append(sh); continue
+        k = max(2, round(len(words) / target)); size = -(-len(words) // k)
+        for j in range(k):
+            part = dict(sh, text=" ".join(words[j * size:(j + 1) * size]))
+            if not part["text"]:
+                continue
+            if j:
+                part["sfx"] = []
+                part["cam"] = {"ecu": "mcu", "cu": "ms", "mcu": "ms", "ms": "cu", "ws": "mcu"}[sh["cam"]] if j % 2 else sh["cam"]
+                part["move"] = "drift" if sh["move"] == "push" else "push"
+            out.append(part)
+    return out
+
+
+def diversify(shots):
+    """Guarantee the camera work the references have: mixed shot sizes and moves, never a wall of close-ups."""
+    close, n = {"ecu", "cu", "mcu"}, len(shots)
+    order = ["ms", "ws", "cu", "mcu", "ms", "ecu", "ws", "cu"]
+    moves = ["push", "orbit", "drift", "crash"]
+    k = 0
+    for i, sh in enumerate(shots):
+        prev = shots[max(0, i - 2):i]
+        if len(prev) == 2 and all(p["cam"] in close for p in prev) and sh["cam"] in close:
+            sh["cam"] = "ms" if k % 2 == 0 else "ws"; k += 1
+        if i > 0 and shots[i - 1]["cam"] == sh["cam"] == (shots[i - 2]["cam"] if i > 1 else None):
+            sh["cam"] = order[i % len(order)]
+    # at least a third of the shots show the place: convert evenly spaced close shots
+    need = n // 3 - sum(1 for x in shots if x["cam"] in ("ms", "ws"))
+    j = 3
+    while need > 0 and j < n - 1:
+        if shots[j]["cam"] in close and shots[j]["move"] != "track":
+            shots[j]["cam"] = "ws" if (j // 3) % 2 else "ms"; need -= 1
+        j += 3
+    for i, sh in enumerate(shots):
+        if sh["move"] != "track" and i >= 2 and shots[i - 1]["move"] == shots[i - 2]["move"] == sh["move"]:
+            sh["move"] = moves[(i + 1) % len(moves)]
+    pushes = [i for i, sh in enumerate(shots) if sh["move"] == "push"]
+    if len(pushes) > 0.4 * n:                                # models love "push": spread the other moves through the video
+        cycle = ["push", "orbit", "drift", "push", "drift", "crash"]
+        for r, i in enumerate(pushes):
+            shots[i]["move"] = cycle[r % len(cycle)]
+    if shots and shots[0]["move"] != "track":
+        shots[0]["move"] = "crash"                           # the hook always punches in
+        if shots[0]["cam"] in ("ws", "ms"):
+            shots[0]["cam"] = "cu"
+    return shots
+
+
 def trim_to_budget(raw, limit):
     """Last resort when the model keeps writing too long: drop shots from the middle (hook and ending stay)."""
     shots = list(raw.get("shots") or [])
@@ -365,50 +448,114 @@ def trim_to_budget(raw, limit):
     return raw
 
 
+def call_llm(prompt):
+    for fn in (call_gemini, call_openrouter):
+        raw, used = fn(prompt)
+        if raw:
+            return raw, used
+    return None, None
+
+
+def generate_staged(ctx, idea, seconds, max_words):
+    """Plan first (cast, places, objects, acts, SEO), then write each act separately with its own word budget.
+    One long call makes small models stop after a few shots; many short calls reach the length reliably."""
+    n_acts = 6 if seconds >= 58 else 5
+    plan, used = None, None
+    for attempt in range(3):
+        raw, used = call_llm(build_plan_prompt(ctx, idea, seconds, n_acts))
+        if not raw:
+            continue
+        try:
+            probe = dict(raw); probe["shots"] = [{"set": "street", "subject": next(iter(raw.get("cast") or {"A": {}})), "text": "x x x x"}] * 4
+            cleaned = clean(probe)                              # reuses the cleaner for the cast, sets and custom props
+            acts = [a for a in (raw.get("acts") or []) if isinstance(a, dict)]
+            if len(acts) >= 3 and cleaned["cast"]:
+                plan = {**{k: raw.get(k) for k in ("title", "title_variants", "caption", "hashtags", "description", "keywords", "keys")},
+                        "cast": cleaned["cast"], "sets": clean_all_sets(raw), "custom_props": cleaned["custom_props"], "acts": acts[:n_acts]}
+                break
+        except Exception as e:
+            print("plan rejected:", e)
+    if not plan:
+        return None, None
+    n_acts = len(plan["acts"])
+    total_words = min(int(seconds * WPS * 0.97), max_words)
+    ws = [num(a.get("words"), 30, 80, total_words / n_acts) for a in plan["acts"]]
+    scale = total_words / sum(ws)
+    budgets = [int(w * scale) for w in ws]
+    shots, tail = [], []
+    for i in range(n_acts):
+        words, got = budgets[i], None
+        note = ""
+        for attempt in range(3):
+            shots_n = max(6, round(words / 4.8))
+            raw, used2 = call_llm(build_act_prompt(plan, i, n_acts, words, tail, shots_n, note))
+            if not raw or not isinstance(raw.get("shots"), list):
+                note = "RETURN THE JSON WITH A 'shots' LIST."; continue
+            n = sum(len(" ".join(str(x.get("text", "")).split()).split()) for x in raw["shots"] if isinstance(x, dict))
+            got = raw["shots"]
+            print(f"  act {i + 1}/{n_acts}: {len(got)} shots, {n} words (wanted {words})")
+            longest = max([len(str(x.get("text", "")).split()) for x in got if isinstance(x, dict)] or [0])
+            if 0.82 * words <= n <= 1.18 * words and len(got) >= 0.7 * shots_n and longest <= 9:
+                break
+            note = f"YOUR LAST TRY HAD {n} WORDS, {len(got)} SHOTS AND A SHOT OF {longest} WORDS. WRITE EXACTLY {shots_n} SHOTS, {words} WORDS, NO SHOT OVER 8 WORDS."
+        if not got:
+            return None, None
+        shots += [x for x in got if isinstance(x, dict)]
+        tail = [str(x.get("text", "")) for x in got[-2:] if isinstance(x, dict)]
+    story = {**plan, "shots": shots}
+    return story, used
+
+
+def clean_all_sets(raw):
+    out = {}
+    for nm, sp in list((raw.get("sets") or {}).items())[:6] if isinstance(raw.get("sets"), dict) else []:
+        key = re.sub(r"[^A-Za-z0-9]", "", str(nm))[:24] or "Place"
+        if key.lower() in SETS:
+            key += "2"
+        out[key] = clean_spec(key, sp)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("slug"); ap.add_argument("--idea", default=""); ap.add_argument("--seconds", type=int, default=65)
     ap.add_argument("--vault", default=os.environ.get("VAULT_DIR", "")); ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--no-fallback", action="store_true", help="fail instead of using the built-in sample story")
     o = ap.parse_args()
     seconds = max(MIN_SECONDS, min(o.seconds, MAX_SECONDS))
     max_words = int((MAX_SECONDS - 2) * WPS)                 # about 68 s of narration: leaves room for the ending beat
     vdir = os.path.join(ROOT, "videos", o.slug); os.makedirs(os.path.join(vdir, "audio"), exist_ok=True)
     ctx = vault_context(o.vault)
-    story, used, note, last_raw = None, None, "", None
+    story, used = None, None
     if not o.offline:
-        for attempt in range(3):
-            prompt = build_prompt(ctx, o.idea, seconds, note)
-            for fn in (call_gemini, call_openrouter):
-                raw, used = fn(prompt)
-                if not raw:
-                    continue
-                last_raw = raw
-                try:
-                    story = clean(raw, max_words); break
-                except TooLong as e:
-                    print(f"too long ({e}) -> asking again"); note = f"YOUR LAST ATTEMPT HAD {e.total} WORDS. THE LIMIT IS {max_words}. WRITE FEWER, SHORTER SHOTS."; story = None
-                except Exception as e:
-                    print("story rejected:", e); story = None
-            if story:
-                break
-        if not story and last_raw:                           # model works but will not stay short: trim instead of failing
+        raw, used = generate_staged(ctx, o.idea, seconds, max_words)
+        if raw:
             try:
-                story = clean(trim_to_budget(last_raw, max_words), max_words); print("trimmed the story to fit the length limit")
+                story = clean(raw, max_words)
+            except TooLong as e:
+                print(f"too long ({e}) -> trimming"); story = clean(trim_to_budget(raw, max_words), max_words)
             except Exception as e:
-                print("trim failed:", e)
+                print("story rejected:", e)
     if not story:
+        if o.no_fallback and not o.offline:
+            sys.exit("STORY GENERATION FAILED: the model returned no usable story (check GEMINI_API_KEY / OPENROUTER_API_KEY and the model names). Not falling back to the sample story.")
         print("!! no model output -> using the built-in sample story" if not o.offline else "offline sample story")
         story, used = clean(offline_story()), "offline-sample"
+    diversify(story["shots"])
     texts = [s_["text"] for s_ in story["shots"]]
     script = " ".join(texts)
     n = len(script.split())
     est = n / WPS
-    print(f"story: {len(story['shots'])} shots, {n} words, about {est:.0f}s at {WPS} words/s (limit {MAX_SECONDS}s)  "
-          f"sets: {sorted({s_['set'] for s_ in story['shots']})}  (model: {used}, blueprint: {ctx['bp_id'] or '-'})")
+    cams = {c: sum(1 for s_ in story["shots"] if s_["cam"] == c) for c in CAMS}
+    print(f"story: {len(story['shots'])} shots, {n} words, about {est:.0f}s at {WPS} words/s (limit {MAX_SECONDS}s)\n"
+          f"  sets: {sorted({s_['set'] for s_ in story['shots']})}  cams: {cams}  cast: {list(story['cast'])}\n  (model: {used}, blueprint: {ctx['bp_id'] or '-'})")
+    if used != "offline-sample" and est < 0.75 * seconds:
+        sys.exit(f"STORY TOO SHORT: {est:.0f}s estimated, wanted about {seconds}s. Stopping instead of rendering a short video.")
     json.dump(story, open(os.path.join(vdir, "story.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
     open(os.path.join(vdir, "script.txt"), "w", encoding="utf-8").write(f"# generated by story_gen ({used}); blueprint {ctx['bp_id'] or '-'}\n{script}\n")
     meta = {k: story.get(k) for k in ("title", "title_variants", "caption", "hashtags", "description", "keywords", "keys")}
-    meta.update({"slug": o.slug, "model": used, "reference_blueprint": ctx["bp_id"], "cast": list(story["cast"]), "seconds_estimate": round(est, 1)})
+    meta.update({"slug": o.slug, "model": used, "reference_blueprint": ctx["bp_id"], "cast": list(story["cast"]), "seconds_estimate": round(est, 1),
+                 "shots": len(story["shots"]), "locations": sorted({s_["set"] for s_ in story["shots"]})})
     json.dump(meta, open(os.path.join(vdir, "meta.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
 
 

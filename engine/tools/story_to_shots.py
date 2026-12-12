@@ -33,9 +33,15 @@ def mkchar(name, t0, t1, expr):
                                   hair_color=c["hair_color"], face=c["face_style"], scale=float(c.get("scale", 1.0))), t0, t1, expr)
 
 
-def stage_pos(setname, slot):
+def shop_z(slot, sc):
+    """Behind the counter the body is hidden, so stand the head at counter height whatever the character's scale."""
+    return max(0.0, 5.62 - FH * sc) if slot.startswith("counter") else 0.0
+
+
+def stage_pos(setname, slot, sc=1.0):
     if setname == "shop":
-        return SHOP[slot]
+        x, y, z = SHOP[slot]
+        return (x, y, shop_z(slot, sc))
     if setname == "street":
         return STREET[slot]
     return None
@@ -98,7 +104,7 @@ def make_shot(i, sh):
                 x, y, z, rot = info["slots"][slot]
                 ch.pose(t0, loc=(x, y, z), rot=rot)
             else:
-                x, y, z = stage_pos(st, slot)
+                x, y, z = stage_pos(st, slot, float(CAST[name].get("scale", 1.0)))
                 ch.pose(t0, loc=(x, y, z), rot=0)
             actors[name] = (ch, slot)
         A, slot = actors[subj]
@@ -122,7 +128,7 @@ def make_shot(i, sh):
         elif info:
             x, y, z, rot = info["slots"][slot]; tgt = (x, y, z + (FH if kind != "ws" else 3.2) * sc_); yaw = YAW_JITTER[i % 5]
         elif st == "shop":
-            x, y, z = SHOP[slot]; tgt = (x, y, z + (FH if kind != "ws" else 3.2)); yaw = YAW_JITTER[i % 5]
+            x, y, z = stage_pos("shop", slot, sc_); tgt = (x, y, z + (FH if kind != "ws" else 3.2) * sc_); yaw = YAW_JITTER[i % 5]
         else:
             x, y, z = STREET[slot] if not walking else STREET[sh["walk"][0]]
             tgt = (x, y, z + (FH if kind != "ws" else 3.2)); yaw = YAW_JITTER[i % 5]

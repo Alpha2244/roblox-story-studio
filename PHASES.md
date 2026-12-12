@@ -77,3 +77,12 @@ real video has been approved and one manual post has been checked.
   the voice step fails if the narration is over 72 s.
 - Limits: everything is made of blocks in the Roblox style. Organic or very detailed things (a dragon, a real face on a poster)
   become simple block approximations. Characters are the kit's blocky characters; new body shapes are not supported yet.
+
+
+## Update: long stories (staged writing)
+The story is now written in stages: one call plans the cast, places, objects, acts and SEO; then each act is written by its own
+call with a word budget (about 45 words per act-chunk x 6 acts for a 65 s video). A call that returns too few shots, too many words
+or a shot longer than 9 words is asked again; long shots are split as a last resort. Camera variety is enforced (a third of the
+shots are medium/wide, no wall of close-ups, orbit/drift/crash mixed in, hook shot always a crash zoom). The run now FAILS
+with a clear message instead of rendering a short sample video when the model returns nothing usable or a story under ~75% of
+the wanted length. Optional music: put one royalty-free track in engine/music/.
