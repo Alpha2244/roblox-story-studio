@@ -180,24 +180,59 @@ def parse_json(text):
     return json.loads(text[a:b + 1])
 
 
+_MODEL_CACHE = {}
+
+
+def gemini_models(key):
+    """Models to try, best first: GEMINI_MODELS if set, then every current flash model the API lists (newest first).
+    Google retires model names often (2.0 and 2.5 flash already answer 404), so the list is read from the API."""
+    if "list" in _MODEL_CACHE:
+        return _MODEL_CACHE["list"]
+    order = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    found = []
+    try:
+        req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models?key={key}&pageSize=200")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            for m in json.loads(r.read().decode()).get("models", []):
+                name = m.get("name", "").replace("models/", "")
+                if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+                    continue
+                if not name.startswith("gemini-") or any(x in name for x in ("image", "tts", "live", "embed", "audio", "vision", "robotics", "computer", "thinking-exp")):
+                    continue
+                if "flash" not in name:
+                    continue
+                v = re.match(r"gemini-(\d+(?:\.\d+)?)", name)
+                found.append((float(v.group(1)) if v else 0.0, "lite" in name, name))
+    except Exception as e:
+        print("could not list Gemini models:", str(e)[:120])
+    found.sort(key=lambda t: (-t[0], t[1]))               # newest version first; the full flash before its lite sibling
+    lst = order + [n for _, _, n in found if n not in order]
+    lst = lst or ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    print("Gemini models to try:", lst[:6])
+    _MODEL_CACHE["list"] = lst
+    return lst
+
+
 def call_gemini(prompt):
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         return None, None
-    for model in [m.strip() for m in os.environ.get("GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash,gemini-2.0-flash").split(",") if m.strip()]:
-        for attempt in range(2):
+    for model in gemini_models(key)[:6]:
+        wait = 5
+        for attempt in range(6):                           # 503/429 = busy: wait and retry the SAME model before giving up on it
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
                 r = http_json(url, {"contents": [{"parts": [{"text": prompt}]}],
                                     "generationConfig": {"temperature": 0.95, "responseMimeType": "application/json", "maxOutputTokens": 8192}})
                 return parse_json(r["candidates"][0]["content"]["parts"][0]["text"]), f"gemini:{model}"
             except urllib.error.HTTPError as e:
-                print(f"gemini {model} HTTP {e.code}", e.read().decode()[:200])
-                if e.code in (400, 404):
-                    break                       # bad model name / request: try the next model
-                time.sleep(4)
+                body = e.read().decode()[:160].replace("\n", " ")
+                print(f"gemini {model} HTTP {e.code} {body}")
+                if e.code in (400, 401, 403, 404):
+                    break                                  # bad key / retired or unknown model: next model
+                time.sleep(wait); wait = min(wait * 2, 60)  # 429, 500, 503: busy
             except Exception as e:
-                print(f"gemini {model} failed:", str(e)[:200]); time.sleep(3)
+                print(f"gemini {model} failed:", str(e)[:160]); time.sleep(wait); wait = min(wait * 2, 60)
     return None, None
 
 
