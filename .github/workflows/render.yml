@@ -164,9 +164,15 @@ jobs:
           export BLENDER=$HOME/blender/blender RBX_ENGINE=CYCLES RBX_GPU_TYPES=NONE RBX_DENOISE_CPU=1
           export RBX_CYCLES_SAMPLES=${{ inputs.samples }} RBX_PCT=${{ inputs.pct }} RBX_CYCLES_BOUNCES=2 RBX_NOBLUR=1
           cd engine
-          python3 tools/blend.py "$SLUG" range:${{ matrix.a }}-${{ matrix.b }} all ${{ inputs.samples }}
-          n=$(ls videos/$SLUG/frames/*.png | wc -l); echo "rendered $n frames"
-          test "$n" -ge $(( ${{ matrix.b }} - ${{ matrix.a }} + 1 ))
+          set -o pipefail
+          python3 tools/blend.py "$SLUG" range:${{ matrix.a }}-${{ matrix.b }} all ${{ inputs.samples }} 2>&1 | tee ../render_log.txt
+          WANT=$(( ${{ matrix.b }} - ${{ matrix.a }} + 1 ))
+          HAVE=$(ls videos/$SLUG/frames/*.png | wc -l)
+          FILLED=0; if [ -f videos/$SLUG/frames/_filled.txt ]; then FILLED=$(python3 -c "import json;print(len(json.load(open('videos/$SLUG/frames/_filled.txt'))))"); fi
+          echo "slice ${{ matrix.k }}: frames ${{ matrix.a }}-${{ matrix.b }}, have $HAVE of $WANT, hold-filled $FILLED" | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -q "FAILED" ../render_log.txt; then echo '```' >> "$GITHUB_STEP_SUMMARY"; grep -A14 "FAILED" ../render_log.txt | head -40 >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"; fi
+          test "$HAVE" -ge "$WANT"                                   # the self-check re-renders or hold-fills missing frames, so this must hold
+          test "$FILLED" -le $(( WANT * 15 / 100 )) || { echo "::error::more than 15% of this slice could not be drawn: a shot fails to render (see the FAILED lines above)"; exit 1; }
       - name: encode this slice (near-lossless)
         run: |
           cd engine/videos/$SLUG
