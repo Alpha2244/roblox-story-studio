@@ -31,7 +31,9 @@ jobs:
 
   story:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    permissions:
+      contents: write
     outputs:
       slug: ${{ steps.n.outputs.slug }}
     steps:
@@ -61,6 +63,16 @@ jobs:
           python3 engine/tools/story_to_shots.py "$SLUG"
           cat "engine/videos/$SLUG/script.txt"
           python3 -c "import json;m=json.load(open('engine/videos/$SLUG/meta.json'));print(f\"### {m['slug']}: {m['shots']} shots, ~{m['seconds_estimate']} s, places {m['locations']}, cast {m['cast']}\")" >> "$GITHUB_STEP_SUMMARY"
+      - name: remember newly designed objects (the object library grows with every video)
+        if: inputs.generate_story == 'true'
+        continue-on-error: true
+        run: |
+          git config user.name "studio-bot"; git config user.email "studio-bot@users.noreply.github.com"
+          git add engine/library 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -q -m "library: new designed objects (${{ steps.n.outputs.slug }})"
+            git pull -q --rebase origin main && git push -q || echo "could not save the new objects this time"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: story

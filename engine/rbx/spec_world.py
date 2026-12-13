@@ -12,6 +12,8 @@ import bpy
 from .core import D, mat, hexc, box, cyl, sphere, plane, empty, light, collection, world as _world
 from .sets import planks, checker_mat, wood, tiles
 from .world import sky, sun
+from . import asset_lib
+import json as _json, os as _os
 
 MOODS = {   # world color, world strength, key color, key power per m2, fill color
     "day":    ((0.90, 0.88, 0.95), 0.50, (1.00, 0.96, 0.90), 5.0, (1.0, 0.92, 0.95)),
@@ -350,6 +352,38 @@ def build_custom(name, recipe, root, col_default, s, c):
     return (fw, fd, fh)
 
 
+# ------------------------------------------------------------------ library: objects designed earlier, and imported models
+LIB_DIR = _os.path.normpath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "library", "props"))
+DEFAULT_H = {"tree": 9, "car": 3.5, "sofa": 3.7, "table": 3.4, "chair": 4.0, "light": 6.0, "house": 9, "door": 7.6, "rocket": 8, "flower": 2.0, "crate": 2.2,
+             "barrel": 2.3, "plant": 3.8, "bench": 3.6, "toilet": 3.0, "bed": 3.2, "boat": 4.0, "bicycle": 3.4, "television": 3.0, "pistol": 1.0, "sword": 4.5,
+             "hat": 1.2, "coin": 0.4, "diamond": 1.2, "trash": 2.6, "statue": 7.0, "dog": 2.6, "cat": 1.8, "fountain": 5.0, "tent": 3.6, "cake": 2.8}
+
+
+def _norm(name):
+    return "".join(ch for ch in str(name).lower() if ch.isalnum())
+
+
+def library_recipe(name):
+    """A recipe saved in engine/library/props/<Name>.json by an earlier video, or None."""
+    try:
+        want = _norm(name)
+        for f in _os.listdir(LIB_DIR):
+            if f.endswith(".json") and _norm(f[:-5]) == want:
+                return _json.load(open(_os.path.join(LIB_DIR, f), encoding="utf-8"))
+    except Exception:
+        pass
+    return None
+
+
+def model_height(kindname, given=None):
+    if given:
+        return max(0.4, min(float(given), 30.0))
+    for t in asset_lib.tokens(kindname):
+        if t in DEFAULT_H:
+            return float(DEFAULT_H[t])
+    return 4.0
+
+
 # ------------------------------------------------------------------ layout
 def _regions(kind, W, Dp, stage_y=0.0):
     """Where each named region puts props. Returns fn(region, i, count, rnd) -> (x, y, rot_deg).
@@ -460,7 +494,18 @@ def build_set(spec, coll=None):
             elif key in PROPS:
                 fw, fd, fh = PROPS[key](nm, root, col, s, c)
             else:
-                fw, fd, fh = p_block(nm, root, col, s, c)
+                rec = library_recipe(kindname)
+                mdl = None if rec else asset_lib.find(kindname)
+                if rec:
+                    fw, fd, fh = build_custom(nm, rec, root, col, s, c)
+                elif mdl:
+                    try:
+                        fw, fd, fh = asset_lib.import_model(mdl["path"], nm + "_m", (x, y, 0), rot, model_height(kindname, entry.get("height")) * s, coll=c)
+                    except Exception as e:
+                        print(f"model {mdl['name']} could not be imported ({e}); using a block")
+                        fw, fd, fh = p_block(nm, root, col, s, c)
+                else:
+                    fw, fd, fh = p_block(nm, root, col, s, c)
             q = max(fw, fd) / 2 if abs(abs(rot) % 180 - 90) < 20 else None
             hx, hy = (fw / 2, fd / 2) if q is None else (fd / 2, fw / 2)
             if fh > 2.0 or fw * fd > 6:

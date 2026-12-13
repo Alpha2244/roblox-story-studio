@@ -86,3 +86,22 @@ or a shot longer than 9 words is asked again; long shots are split as a last res
 shots are medium/wide, no wall of close-ups, orbit/drift/crash mixed in, hook shot always a crash zoom). The run now FAILS
 with a clear message instead of rendering a short sample video when the model returns nothing usable or a story under ~75% of
 the wanted length. Optional music: put one royalty-free track in engine/music/.
+
+
+## Update: every emotion, gesture and look (verified)
+The generator reads the kit's real vocabulary from its source: 30 emotions, 21 gestures, 13 hair styles, 7 face styles, 4 accessories
+(glasses, beard, collar), sleeves and shirt patterns. Words the model invents ("sad", "clap") are mapped to the nearest real one.
+New per-shot fields: face2 (the emotion changes near the end of a shot) and reactions (other characters' emotions).
+Mouth animation is skipped on emotions that need a visible mouth (scream, yawn, cry, gasp...).
+Safety nets: every shot is built twice if needed (full, then a simple version); 1-2 word shots are merged (too short to draw);
+each render slice checks and repairs its own frames. Tested in real Blender: 332 look/emotion/gesture combinations, a 43-shot
+stress test with random and invalid values, a worker slice with uneven voice timing: 0 failures.
+
+
+## Update: objects the kit does not have (how an object name gets resolved)
+Order used for every object name in a story: built-in prop (45 kinds) -> saved designed object (engine/library/props/*.json) ->
+ready-made CC0 model (engine/models/**, see engine/models/README.md) -> plain colored block.
+New objects are DESIGNED automatically: a focused model call writes a recipe of boxes/cylinders/spheres (with 3 worked examples),
+the recipe is sanity-checked (part count, size) and asked again if poor, then saved to engine/library/props so the next video
+reuses it; the workflow commits new designs back to the repo. Models are imported (glb/gltf/obj/fbx), scaled to a believable
+height and stood on the floor. Roblox Creator Store assets are NOT used (no clear permission to use them outside Roblox).

@@ -35,23 +35,93 @@ def prop_kinds():
         return ["table", "chair", "shelf", "bed", "sofa", "lamp", "crate", "barrel", "tree", "bush", "fence", "house", "rock", "sign", "counter", "car"]
 CAMS = ["ecu", "cu", "mcu", "ms", "ws"]
 MOVES = ["push", "crash", "orbit", "drift", "track"]
-GESTURES = ["idle", "wave", "hold", "cheer", "reach", "point", "shrug", "panic", "think", "clap", "bow", "laugh"]
-FACES = ["happy", "grin", "smile", "joy", "gasp", "shock", "relief", "sad", "angry", "smug", "scared", "neutral"]
-HAIR = ["spiky", "slick", "short", "messy", "bun", "bob"]
-FACE_STYLES = ["hero", "kid", "girl", "plain", "mustache", "villain"]
+
+# what each emotion / gesture means, so the model picks the right one (the names are the kit's own)
+EMOTIONS = {"neutral": "calm, blank", "happy": "pleased, open smile", "joy": "laughing out loud", "smile": "gentle smile", "grin": "big mischievous grin",
+            "shock": "stunned, grimace", "gasp": "surprised, mouth an O", "terror": "horrified", "scream": "screaming in fear", "worried": "anxious frown",
+            "angry": "angry", "furious": "raging, screaming", "smug": "smirking, superior", "bored": "unimpressed, flat", "sleepy": "drowsy",
+            "yawn": "yawning", "sus": "suspicious squint", "side_l": "glancing sideways left", "side_r": "glancing sideways right", "wink": "playful wink",
+            "cry": "crying", "scared": "frightened", "talk": "mid-sentence", "shout": "shouting angrily", "determined": "resolute, ready",
+            "relief": "relieved, eyes closed smile", "confused": "puzzled", "lookup": "looking up", "lookdown": "looking down, sad", "panic": "panicking, screaming"}
+GESTURE_HINTS = {"idle": "standing normally", "wave": "waving hello", "cheer": "arms up celebrating", "cross": "arms crossed", "facepalm": "hand on face, disbelief",
+                 "fists": "clenched fists, fighting spirit", "hands_face": "hands on cheeks, shocked", "hands_head": "hands on head, stressed", "hold": "holding something in front",
+                 "lean": "leaning, relaxed", "phone": "holding a phone", "point": "pointing right", "point_l": "pointing left", "push": "pushing forward",
+                 "reach": "reaching out", "recoil": "jumping back in surprise", "shock": "frozen in shock", "shrug": "shrugging, who knows",
+                 "slump": "slumped, defeated", "think": "thinking, hand on chin", "brace": "bracing for impact"}
+# verified against rbx/acting.py and rbx/chars.py (used only if the source cannot be read)
+FACES = list(EMOTIONS)
+GESTURES = list(GESTURE_HINTS)
+HAIR = ["none", "spiky", "slick", "short", "messy", "cap", "bob", "helmet", "buzz", "bun", "tophat", "pilot", "bald"]
+FACE_STYLES = ["hero", "kid", "girl", "plain", "mustache", "villain", "hero_blood"]
+EXTRAS = ["glasses", "beard", "collar", "backpack"]
+SLEEVES = ["short", "long"]
+SHIRT_KINDS = ["plain", "stripes", "checker"]
+# words models use that the kit does not have -> the closest real one
+FACE_ALIASES = {"sad": "cry", "upset": "worried", "nervous": "worried", "anxious": "worried", "surprised": "gasp", "surprise": "gasp", "amazed": "gasp",
+                "laughing": "joy", "laugh": "joy", "excited": "joy", "thrilled": "joy", "delighted": "happy", "cheerful": "happy", "proud": "smug",
+                "confident": "smug", "smirk": "smug", "evil": "smug", "mad": "angry", "annoyed": "angry", "rage": "furious", "disgusted": "sus",
+                "suspicious": "sus", "skeptical": "sus", "tired": "sleepy", "exhausted": "sleepy", "embarrassed": "worried", "afraid": "scared",
+                "fear": "scared", "horrified": "terror", "frightened": "scared", "crying": "cry", "tears": "cry", "love": "smile", "calm": "neutral",
+                "serious": "determined", "focused": "determined", "relieved": "relief", "puzzled": "confused", "curious": "confused", "thinking": "confused",
+                "speaking": "talk", "shouting": "shout", "yelling": "shout", "winking": "wink", "stunned": "shock", "frown": "worried", "grimace": "shock"}
+GESTURE_ALIASES = {"clap": "cheer", "celebrate": "cheer", "jump": "cheer", "dance": "cheer", "laugh": "hands_face", "bow": "lean", "panic": "hands_head",
+                   "run": "push", "walk": "idle", "stand": "idle", "sit": "idle", "point_r": "point", "point_right": "point", "point_left": "point_l",
+                   "hug": "reach", "grab": "reach", "give": "hold", "carry": "hold", "call": "phone", "text": "phone", "stress": "hands_head",
+                   "scared": "recoil", "flinch": "recoil", "faint": "slump", "sad": "slump", "defeated": "slump", "angry": "fists", "fight": "fists",
+                   "thinking": "think", "wonder": "think", "disbelief": "facepalm", "shake": "shrug", "relax": "lean", "greet": "wave", "hello": "wave"}
 
 
 def kit_vocab():
-    """Use the real gesture/face names from the kit when it can be read, so the model never invents one."""
-    g, f = GESTURES, FACES
+    """The kit's REAL names, read from its own source so the story can never use a word the renderer lacks.
+    Returns dict(gestures, faces, hair, face_styles, extras)."""
+    v = {"gestures": list(GESTURES), "faces": list(FACES), "hair": list(HAIR), "face_styles": list(FACE_STYLES), "extras": list(EXTRAS)}
     try:
-        s = open(os.path.join(ROOT, "rbx", "acting.py"), encoding="utf-8").read()
-        m = re.search(r"\nG\s*=\s*\{(.*?)\n\}\n", s, re.S)
+        a = open(os.path.join(ROOT, "rbx", "acting.py"), encoding="utf-8").read().replace("\r", "")
+        m = re.search(r"\nEXPR\s*=\s*\{(.*?)\n\}\n", a, re.S)
         if m:
-            g = sorted(set(re.findall(r'^\s*"([a-z_0-9]+)":', m.group(1), re.M))) or g
+            v["faces"] = sorted(set(re.findall(r'"([a-z_0-9]+)":\s*\(', m.group(1)))) or v["faces"]
+        m = re.search(r"\nG\s*=\s*\{(.*?)\n\}\n", a, re.S)
+        if m:
+            v["gestures"] = sorted(set(re.findall(r'^\s*"([a-z_0-9]+)":', m.group(1), re.M))) or v["gestures"]
     except Exception:
         pass
-    return g, f
+    try:
+        c = open(os.path.join(ROOT, "rbx", "chars.py"), encoding="utf-8").read().replace("\r", "")
+        body = c[c.index("def _hair"):c.index("# ----", c.index("def _hair"))]
+        hair = set(re.findall(r'kind == "([a-z]+)"', body))
+        for grp in re.findall(r'kind in \(([^)]*)\)', body):
+            hair |= set(re.findall(r'"([a-z]+)"', grp))
+        hair.discard("none")
+        if hair:
+            v["hair"] = ["none"] + sorted(hair)
+        ex = re.findall(r"def _x_([a-z]+)\(", c)
+        v["extras"] = [e for e in ex if e != "hold"] or v["extras"]
+    except Exception:
+        pass
+    try:
+        fs = sorted({f[:-9] for f in os.listdir(os.path.join(ROOT, "assets", "faces")) if f.endswith("_eyes.png")})
+        v["face_styles"] = fs or v["face_styles"]
+    except Exception:
+        pass
+    return v
+
+
+VOC = kit_vocab()
+
+
+def pick(value, valid, aliases=None, default=None):
+    """Map whatever the model wrote to a real kit name: exact, alias, or the closest spelling; else the default."""
+    import difflib
+    if isinstance(value, str):
+        v = value.strip().lower().replace(" ", "_").replace("-", "_")
+        if v in valid:
+            return v
+        if aliases and v in aliases and aliases[v] in valid:
+            return aliases[v]
+        close = difflib.get_close_matches(v, valid, n=1, cutoff=0.75)
+        if close:
+            return close[0]
+    return default if default in valid else valid[0]
 
 
 def sfx_names():
@@ -86,7 +156,8 @@ def vault_context(vault):
 
 
 def vocab_block():
-    gest, faces = kit_vocab()
+    emo = "; ".join(f"{k} = {EMOTIONS.get(k, k)}" for k in VOC["faces"])
+    ges = "; ".join(f"{k} = {GESTURE_HINTS.get(k, k)}" for k in VOC["gestures"])
     return f"""WHAT YOU CAN FILM - the story may happen ANYWHERE; you describe each location and the renderer builds it from blocks:
  1. Ready-made locations (name them in "set"): "shop" (flower shop, slots {SETS['shop']}), "classroom" (2 seated desks {SETS['classroom']}), "street" (school street, slots {SETS['street']}).
  2. YOUR OWN locations: put each one under "sets" with a short CamelCase name, and use that name in a shot's "set". Up to 6 of them. Recipe:
@@ -94,13 +165,17 @@ def vocab_block():
       "mood":{MOODS}, "floor":{{"style":{FLOORS},"color":"#hex"}}, "walls":{{"color":"#hex"}}, "windows":false,
       "props":[{{"kind":<one of {prop_kinds()} or the name of a custom prop>,"region":{REGIONS},"count":1,"color":"#hex","scale":1.0}}]}}
     Characters in these locations stand on the slots {SPEC_SLOTS} (center is the middle of the stage; keep props off the middle: use back_wall, left_wall, right_wall, midback, corners, ring, front_left, front_right).
- 3. YOUR OWN objects: anything not in the prop list (a jar of dirt, a golden toilet, a rocket...) goes in "custom_props": {{"ObjectName": {{"parts":[{{"shape":"cyl","size":[radius,height],"pos":[x,y,z],"color":"#hex"}},{{"shape":"box","size":[x,y,z],"pos":[x,y,z],"color":"#hex","metal":true}}]}}}}
+ 2b. READY-MADE OBJECTS you can use by their exact name as a prop kind (saved designs and 3D models): {ready_made_names() or '(none yet)'}
+ 3. YOUR OWN objects: anything not in the prop list or the ready-made list (a jar of dirt, a golden toilet, a rocket...) goes in "custom_props": {{"ObjectName": {{"parts":[{{"shape":"cyl","size":[radius,height],"pos":[x,y,z],"color":"#hex"}},{{"shape":"box","size":[x,y,z],"pos":[x,y,z],"color":"#hex","metal":true}}]}}}}
     shapes: box (size [x,y,z]), cyl (size [radius,height]), sphere (size [radius] or [radius,_,z-stretch]); pos is [x,y,z] with z up from the floor; optional rot [deg,deg,deg], metal, glow. Then use the object's name as a prop "kind".
     Sizes: a character is about 5 tall; a table 3; a door 8; a tree 9.
  cam: {CAMS}   (ecu = extreme close-up on the face, cu, mcu, ms = medium shot with the people and the place, ws = wide shot of the whole place)     move: {MOVES}   (track only for a walking character on the street)
- anim (gesture of the subject): {gest}
- face (expression of the subject): {faces}
- hair: {HAIR}   face_style: {FACE_STYLES}   colors are hex like "#f09a3c"   scale: 1.0 normal, 0.5 tiny, 2.0 giant (optional per character)
+ face (the subject's emotion, use ONLY these exact words): {emo}
+ anim (the subject's body gesture, use ONLY these exact words): {ges}
+ face2 (optional): the emotion the face changes TO near the end of the shot (e.g. face "happy" then face2 "gasp" for a reaction beat).
+ reactions (optional): {{"<other cast name>": "<emotion>"}} - what the other people in the shot feel (default: smile).
+ cast look: hair {VOC['hair']}; face_style {VOC['face_styles']}; extras (list, optional) {VOC['extras']}; sleeves {SLEEVES}; shirt_kind {SHIRT_KINDS} (stripes/checker use shirt_c2 as the second color);
+   colors are hex like "#f09a3c"; scale 1.0 normal, 0.5 tiny, 2.0 giant (optional per character)
  sfx names: {sfx_names()}"""
 
 
@@ -110,6 +185,7 @@ def shot_rules():
  - 4-6 words of narration per shot, so each shot lasts about one second. Cut often.
  - CAMERA VARIETY IS REQUIRED: at least one third of the shots must be "ms" or "ws" (show the place and several characters), never more than two close shots (ecu/cu/mcu) in a row, use all five cam types, and mix all moves (push, crash, orbit, drift).
  - Put 2-3 characters in a shot whenever the story has them together (use ms/ws for those).
+ - EMOTION AND ACTING: the face and gesture must match the narration of that shot. Use at least 10 different emotions and 8 different gestures across the video, change the emotion when the story turns (use face2 for reaction beats), and give the other characters their own reactions.
  - Change location often; every location named in the plan must appear.
  - text: plain words, no emojis, no stage directions. Numbers as digits."""
 
@@ -282,7 +358,8 @@ def clean_spec(name, sp):
     for e in props[:30]:
         if isinstance(e, dict) and e.get("kind"):
             out["props"].append({"kind": str(e["kind"])[:40], "region": e.get("region") if e.get("region") in REGIONS else "scatter",
-                                 "count": int(num(e.get("count", 1), 1, 12, 1)), "color": hexc(e.get("color"), "#c8a060"), "scale": num(e.get("scale", 1.0), 0.4, 3.0, 1.0)})
+                                 "count": int(num(e.get("count", 1), 1, 12, 1)), "color": hexc(e.get("color"), "#c8a060"), "scale": num(e.get("scale", 1.0), 0.4, 3.0, 1.0),
+                                 "height": num(e.get("height"), 0.4, 30.0, 0.0) or None})
     return out
 
 
@@ -309,15 +386,19 @@ def clean_custom_props(cp):
 
 def clean(story, max_words=None):
     """Force the model output into values the renderer supports; never raise on small mistakes."""
-    gest, faces = kit_vocab()
+    gest, faces = VOC["gestures"], VOC["faces"]
     sfx_ok = set(sfx_names())
     cast = {}
     for name, c in (story.get("cast") if isinstance(story.get("cast"), dict) else {}).items():
         c = _d(c)
+        ex = c.get("extras") if isinstance(c.get("extras"), list) else []
         cast[str(name)] = {"skin": hexc(c.get("skin"), "#f2dbc6"), "shirt": hexc(c.get("shirt"), "#4a7fd9"),
-                           "pants": hexc(c.get("pants"), "#2a2d36"), "hair": c.get("hair") if c.get("hair") in HAIR else "short",
+                           "pants": hexc(c.get("pants"), "#2a2d36"), "hair": pick(c.get("hair"), VOC["hair"], {"bald": "bald", "spikey": "spiky", "hat": "tophat", "ponytail": "bun", "long": "bob"}, "short"),
                            "hair_color": hexc(c.get("hair_color"), "#3a2a1c"),
-                           "face_style": c.get("face_style") if c.get("face_style") in FACE_STYLES else "kid",
+                           "face_style": pick(c.get("face_style"), VOC["face_styles"], {"boy": "kid", "man": "hero", "woman": "girl", "female": "girl", "male": "hero", "bad": "villain", "evil": "villain"}, "kid"),
+                           "extras": [e for e in dict.fromkeys(pick(x, VOC["extras"], None, "") for x in ex[:3] if isinstance(x, str)) if e in VOC["extras"] and e != "backpack"],
+                           "sleeves": pick(c.get("sleeves"), SLEEVES, None, "short"),
+                           "shirt_kind": pick(c.get("shirt_kind"), SHIRT_KINDS, None, "plain"), "shirt_c2": hexc(c.get("shirt_c2"), "#ffffff"),
                            "scale": num(c.get("scale", 1.0), 0.4, 2.5, 1.0)}
     if not cast:
         raise ValueError("model returned no cast")
@@ -372,13 +453,15 @@ def clean(story, max_words=None):
         if move == "track" and not walk:
             move = "push"
         shots.append({"set": st, "subject": subj, "slots": final, "cam": cam, "move": move,
-                      "anim": raw.get("anim") if raw.get("anim") in gest else "idle",
-                      "face": raw.get("face") if raw.get("face") in faces else "happy",
+                      "anim": pick(raw.get("anim"), gest, GESTURE_ALIASES, "idle"),
+                      "face": pick(raw.get("face"), faces, FACE_ALIASES, "happy"),
+                      "face2": pick(raw.get("face2"), faces, FACE_ALIASES, "") if raw.get("face2") else None,
+                      "reactions": {k: pick(v, faces, FACE_ALIASES, "smile") for k, v in _d(raw.get("reactions")).items() if k in cast and k != subj},
                       "text": text, "walk": walk,
                       "sfx": [x for x in (raw.get("sfx") or [])[:2] if x in sfx_ok]})
     if len(shots) < 4:
         raise ValueError("model returned too few usable shots")
-    shots = split_long(shots)
+    shots = merge_short(split_long(shots))
     if max_words:                                  # hard length cap: too long -> ask again (caller), last resort trims the middle
         total = sum(len(x["text"].split()) for x in shots)
         if total > max_words:
@@ -438,6 +521,19 @@ def split_long(shots, maxw=9, target=5):
     return out
 
 
+def merge_short(shots, minw=3):
+    """A shot of 1-2 words lasts under half a second (sometimes zero frames after the voice timing): fold it into its neighbour."""
+    out = []
+    for sh in shots:
+        if len(sh["text"].split()) < minw and out:
+            out[-1] = dict(out[-1], text=out[-1]["text"] + " " + sh["text"])
+        else:
+            out.append(sh)
+    if len(out) > 1 and len(out[0]["text"].split()) < minw:
+        out[1] = dict(out[1], text=out[0]["text"] + " " + out[1]["text"]); out.pop(0)
+    return out
+
+
 def diversify(shots):
     """Guarantee the camera work the references have: mixed shot sizes and moves, never a wall of close-ups."""
     close, n = {"ecu", "cu", "mcu"}, len(shots)
@@ -481,6 +577,145 @@ def trim_to_budget(raw, limit):
         shots.pop(len(shots) // 2)
     raw = dict(raw); raw["shots"] = shots
     return raw
+
+
+# ------------------------------------------------------------------ objects: library, ready-made models, auto-design
+LIB_DIR = os.path.join(ROOT, "library", "props")
+
+
+def _asset_index():
+    import importlib.util
+    sp = importlib.util.spec_from_file_location("asset_index", os.path.join(ROOT, "rbx", "asset_index.py"))
+    m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+    return m
+
+
+def norm(name):
+    return "".join(ch for ch in str(name).lower() if ch.isalnum())
+
+
+def library_names():
+    try:
+        return sorted(f[:-5] for f in os.listdir(LIB_DIR) if f.endswith(".json"))
+    except Exception:
+        return []
+
+
+def ready_made_names():
+    """Objects that already exist as a saved design or a CC0 model: the story writer may use these exact names."""
+    try:
+        models = _asset_index().names(150)
+    except Exception:
+        models = []
+    return library_names() + [m for m in models if norm(m) not in {norm(x) for x in library_names()}]
+
+
+def recipe_ok(rec):
+    """Sanity check of a designed object: enough parts, a believable size (character = 5 tall)."""
+    parts = (rec or {}).get("parts") or []
+    if not (4 <= len(parts) <= 24):
+        return False
+    top = 0.0; width = 0.0
+    for p in parts:
+        sz = p.get("size") or [1]; pos = p.get("pos") or [0, 0, 0]
+        z = pos[2] if len(pos) > 2 else 0
+        if p.get("shape") == "cyl":
+            half = (sz[1] if len(sz) > 1 else sz[0] * 2) / 2; width = max(width, 2 * sz[0])
+        elif p.get("shape") == "sphere":
+            half = sz[0] * ((sz[2] / sz[0]) if len(sz) > 2 and sz[0] else 1); width = max(width, 2 * sz[0])
+        else:
+            half = (sz[2] if len(sz) > 2 else sz[-1]) / 2; width = max(width, sz[0])
+        top = max(top, z + half)
+    return 0.5 <= top <= 18 and width <= 16
+
+
+def resolvable(kind, custom):
+    k = norm(kind)
+    if k in {norm(x) for x in prop_kinds()}:
+        return True
+    if k in {norm(x) for x in library_names()}:
+        return True
+    if k in {norm(n) for n, rec in (custom or {}).items() if recipe_ok(rec)}:
+        return True
+    try:
+        if _asset_index().find(kind):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def design_prompt(name, context):
+    ex = {}
+    for n in ("GoldenToilet", "RocketShip", "JarOfDirt"):
+        try:
+            ex[n] = json.load(open(os.path.join(LIB_DIR, n + ".json"), encoding="utf-8"))
+        except Exception:
+            pass
+    return f"""You design ONE object for a Roblox-style (blocky, toy-like) 3D scene by listing primitive parts. Return JSON only.
+
+OBJECT: {name}
+WHERE IT APPEARS: {context}
+
+RULES
+ - 6 to 16 parts. Shapes: "box" size [x,y,z]; "cyl" size [radius,height]; "sphere" size [radius] or [radius,_,z-stretch].
+ - pos is [x,y,z] from the object's centre on the floor: z is UP, z=0 is the floor, the FRONT of the object faces -y (toward the camera). Put every part where it belongs; parts must touch or overlap so nothing floats.
+ - Units: a character is 5 tall, a door 8, a table 3, a car 3.5 tall and 9 long. Make the object a believable size for that.
+ - Silhouette first (the big shapes that make it recognisable), then 3-6 small details (handles, buttons, windows, legs, labels).
+ - 2-4 colors as "#hex"; "metal": true for shiny metal parts; "glow": true for lights, screens, fire. Optional "rot": [deg,deg,deg].
+ - Keep it simple and chunky: toy bricks, not realism.
+
+EXAMPLES (same format):
+{json.dumps(ex)}
+
+OUTPUT ONLY JSON: {{"parts":[{{"shape":"box","size":[1,1,1],"pos":[0,0,0.5],"color":"#cccccc"}}]}}"""
+
+
+def design_object(name, context):
+    for attempt in range(3):
+        raw, _ = call_llm(design_prompt(name, context))
+        if not raw:
+            continue
+        rec = clean_custom_props({name: raw}).get(name)
+        if rec and recipe_ok(rec):
+            return rec
+        print(f"  design of {name!r} rejected (attempt {attempt + 1})")
+    return None
+
+
+def ensure_objects(story, max_new=8):
+    """Every object the story names must exist: built-in, saved, a ready-made model, or a freshly designed recipe.
+    New designs are saved in engine/library/props so the next video reuses them (the library grows over time)."""
+    report = {"builtin_or_saved_or_model": 0, "designed": [], "block": []}
+    custom = story.get("custom_props") or {}
+    os.makedirs(LIB_DIR, exist_ok=True)
+    seen, todo = set(), []
+    for nm, sp in story["sets"].items():
+        for e in sp["props"]:
+            k = norm(e["kind"])
+            if k in seen:
+                continue
+            seen.add(k)
+            if resolvable(e["kind"], custom):
+                report["builtin_or_saved_or_model"] += 1
+            else:
+                todo.append((e["kind"], nm))
+    for kind, setname in todo[:max_new]:
+        ctx = f"in the location '{setname}' of the story '{story.get('title')}'. Narration near it: " + \
+              " / ".join(s_["text"] for s_ in story["shots"] if s_["set"] == setname)[:240]
+        rec = design_object(kind, ctx)
+        if rec:
+            custom[kind] = rec
+            safe = re.sub(r"[^A-Za-z0-9]", "", kind)[:40] or "Object"
+            json.dump(rec, open(os.path.join(LIB_DIR, safe + ".json"), "w", encoding="utf-8"), indent=1)
+            report["designed"].append(kind)
+        else:
+            report["block"].append(kind)
+    report["block"] += [k for k, _ in todo[max_new:]]
+    story["custom_props"] = custom
+    for sp in story["sets"].values():
+        sp["custom_props"] = {k: custom[k] for k in {e["kind"] for e in sp["props"]} if k in custom}
+    return report
 
 
 def call_llm(prompt):
@@ -576,6 +811,9 @@ def main():
             sys.exit("STORY GENERATION FAILED: the model returned no usable story (check GEMINI_API_KEY / OPENROUTER_API_KEY and the model names). Not falling back to the sample story.")
         print("!! no model output -> using the built-in sample story" if not o.offline else "offline sample story")
         story, used = clean(offline_story()), "offline-sample"
+    if used != "offline-sample" and not o.offline:
+        rep = ensure_objects(story)
+        print(f"  objects: {rep['builtin_or_saved_or_model']} ready (built-in / saved / model), designed now: {rep['designed']}, plain blocks: {rep['block']}")
     diversify(story["shots"])
     texts = [s_["text"] for s_ in story["shots"]]
     script = " ".join(texts)

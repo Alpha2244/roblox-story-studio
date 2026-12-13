@@ -1,0 +1,91 @@
+{
+ "parts": [
+  {
+   "shape": "cyl",
+   "size": [
+    0.9,
+    1.2
+   ],
+   "pos": [
+    0,
+    0,
+    0.6
+   ],
+   "color": "#f2c14e",
+   "metal": true
+  },
+  {
+   "shape": "cyl",
+   "size": [
+    1.1,
+    0.8
+   ],
+   "pos": [
+    0,
+    -0.2,
+    1.5
+   ],
+   "color": "#f2c14e",
+   "metal": true
+  },
+  {
+   "shape": "cyl",
+   "size": [
+    1.15,
+    0.18
+   ],
+   "pos": [
+    0,
+    -0.2,
+    2.0
+   ],
+   "color": "#ffe08a",
+   "metal": true
+  },
+  {
+   "shape": "box",
+   "size": [
+    1.9,
+    0.8,
+    1.6
+   ],
+   "pos": [
+    0,
+    1.0,
+    2.2
+   ],
+   "color": "#f2c14e",
+   "metal": true
+  },
+  {
+   "shape": "box",
+   "size": [
+    2.0,
+    0.95,
+    0.16
+   ],
+   "pos": [
+    0,
+    1.0,
+    3.05
+   ],
+   "color": "#ffe08a",
+   "metal": true
+  },
+  {
+   "shape": "box",
+   "size": [
+    0.45,
+    0.2,
+    0.2
+   ],
+   "pos": [
+    0.8,
+    0.55,
+    2.8
+   ],
+   "color": "#d4a83a",
+   "metal": true
+  }
+ ]
+}
