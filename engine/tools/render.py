@@ -97,6 +97,12 @@ def heal(ra, rb):
     """Every frame of ra..rb must exist. Missing ones are rendered again one by one (the shot that covers them is rebuilt);
     a frame no shot covers, or one that still fails, repeats the nearest existing frame. Returns how many were filled."""
     missing = [n for n in range(ra, rb + 1) if not os.path.exists(frame_path(n))]
+    only = os.environ.get("RBX_HEAL_ONLY")                      # diagnostics: render just these frames, e.g. "1,18,36"
+    if only:
+        keep = {int(x) for x in only.split(",") if x.strip()}
+        missing = [n for n in missing if n in keep]
+        rb = max(keep) if keep else rb
+        ra = min(keep) if keep else ra
     if not missing:
         say(f"heal: all {rb - ra + 1} frames present")
         return 0

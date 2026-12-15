@@ -105,3 +105,12 @@ New objects are DESIGNED automatically: a focused model call writes a recipe of 
 the recipe is sanity-checked (part count, size) and asked again if poor, then saved to engine/library/props so the next video
 reuses it; the workflow commits new designs back to the repo. Models are imported (glb/gltf/obj/fbx), scaled to a believable
 height and stood on the floor. Roblox Creator Store assets are NOT used (no clear permission to use them outside Roblox).
+
+
+## Update: locations and camera work (after the "no camera motion, no location change" test run)
+- Camera: 7 new moves (pull, truck, crane_down, crane_up, low_push, whip, dutch) next to push/crash/orbit/drift/track; stronger push and orbit,
+  more shake on panic/scream shots. A quota keeps the mix (no move above ~22%, 10 different moves per video) and shot sizes (ecu..ws) balanced.
+- Locations: the plan needs 5-7 different places; each act must change place; no more than 5 shots in a row in one place; a spreader cuts
+  to other places if the model stays put. Outdoor places get a backdrop (city, suburb, park) with buildings, road, cars, street lamps;
+  rooms get ceiling lights, wainscot, pictures, a door, windows; places can carry a lettered sign (e.g. GOLD BANK).
+- Fixed: rotations of props were passed in radians to a function that takes degrees (roofs, tents, logs, side-wall furniture).

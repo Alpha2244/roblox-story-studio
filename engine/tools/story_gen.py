@@ -34,7 +34,11 @@ def prop_kinds():
     except Exception:
         return ["table", "chair", "shelf", "bed", "sofa", "lamp", "crate", "barrel", "tree", "bush", "fence", "house", "rock", "sign", "counter", "car"]
 CAMS = ["ecu", "cu", "mcu", "ms", "ws"]
-MOVES = ["push", "crash", "orbit", "drift", "track"]
+MOVES = ["push", "crash", "orbit", "drift", "track", "pull", "truck", "crane_down", "crane_up", "low_push", "whip", "dutch"]
+MOVE_HINTS = {"push": "dolly in", "crash": "dolly in with a crash zoom punch", "orbit": "circle around the subject", "drift": "tiny float (use rarely)",
+              "track": "follow a walking character (street only)", "pull": "dolly out, reveal", "truck": "slide sideways past the subject (strong parallax)",
+              "crane_down": "swoop down from high", "crane_up": "rise up", "low_push": "low angle, looking up, pushing in (power/threat)",
+              "whip": "fast whip pan onto the subject", "dutch": "tilted horizon (panic, tension)"}
 
 # what each emotion / gesture means, so the model picks the right one (the names are the kit's own)
 EMOTIONS = {"neutral": "calm, blank", "happy": "pleased, open smile", "joy": "laughing out loud", "smile": "gentle smile", "grin": "big mischievous grin",
@@ -163,13 +167,14 @@ def vocab_block():
  2. YOUR OWN locations: put each one under "sets" with a short CamelCase name, and use that name in a shot's "set". Up to 6 of them. Recipe:
     {{"kind":"room"|"outdoor", "size":[width,depth,height] (room about 26,26,13; outdoor about 70,70),
       "mood":{MOODS}, "floor":{{"style":{FLOORS},"color":"#hex"}}, "walls":{{"color":"#hex"}}, "windows":false,
-      "props":[{{"kind":<one of {prop_kinds()} or the name of a custom prop>,"region":{REGIONS},"count":1,"color":"#hex","scale":1.0}}]}}
+      "sign":"<shop or place name in capitals, max 18 letters, optional>", "backdrop":"city"|"suburb"|"park"|"none" (outdoor only: the scenery behind the characters; give EVERY outdoor place a backdrop),
+      "props":[{{"kind":<one of {prop_kinds()} or the name of a custom prop>,"region":{REGIONS},"count":1,"color":"#hex","scale":1.0,"label":"<text on a sign, optional>"}}]}}
     Characters in these locations stand on the slots {SPEC_SLOTS} (center is the middle of the stage; keep props off the middle: use back_wall, left_wall, right_wall, midback, corners, ring, front_left, front_right).
  2b. READY-MADE OBJECTS you can use by their exact name as a prop kind (saved designs and 3D models): {ready_made_names() or '(none yet)'}
  3. YOUR OWN objects: anything not in the prop list or the ready-made list (a jar of dirt, a golden toilet, a rocket...) goes in "custom_props": {{"ObjectName": {{"parts":[{{"shape":"cyl","size":[radius,height],"pos":[x,y,z],"color":"#hex"}},{{"shape":"box","size":[x,y,z],"pos":[x,y,z],"color":"#hex","metal":true}}]}}}}
     shapes: box (size [x,y,z]), cyl (size [radius,height]), sphere (size [radius] or [radius,_,z-stretch]); pos is [x,y,z] with z up from the floor; optional rot [deg,deg,deg], metal, glow. Then use the object's name as a prop "kind".
     Sizes: a character is about 5 tall; a table 3; a door 8; a tree 9.
- cam: {CAMS}   (ecu = extreme close-up on the face, cu, mcu, ms = medium shot with the people and the place, ws = wide shot of the whole place)     move: {MOVES}   (track only for a walking character on the street)
+ cam: {CAMS}   (ecu = extreme close-up on the face, cu, mcu, ms = medium shot with the people and the place, ws = wide shot of the whole place)     move (camera motion, use ONLY these exact words): {"; ".join(f"{k} = {MOVE_HINTS[k]}" for k in MOVES)}   (track only for a walking character on the street)
  face (the subject's emotion, use ONLY these exact words): {emo}
  anim (the subject's body gesture, use ONLY these exact words): {ges}
  face2 (optional): the emotion the face changes TO near the end of the shot (e.g. face "happy" then face2 "gasp" for a reaction beat).
@@ -183,10 +188,10 @@ def shot_rules():
     return f"""SHOT RULES
  - Every shot: set, subject (a cast name), slots (cast name -> slot in that set, subject included, max 3 characters, classroom max 2), cam, move, anim, face, text, sfx (0-2 names).
  - 4-6 words of narration per shot, so each shot lasts about one second. Cut often.
- - CAMERA VARIETY IS REQUIRED: at least one third of the shots must be "ms" or "ws" (show the place and several characters), never more than two close shots (ecu/cu/mcu) in a row, use all five cam types, and mix all moves (push, crash, orbit, drift).
+ - CAMERA VARIETY IS REQUIRED: at least one third of the shots must be "ms" or "ws" (show the place and several characters), never more than two close shots (ecu/cu/mcu) in a row, use all five cam types, and use at least 8 different camera moves; every shot MOVES (never use drift twice in a row; prefer truck, orbit, crane, low_push, whip, dutch, pull, push).
  - Put 2-3 characters in a shot whenever the story has them together (use ms/ws for those).
  - EMOTION AND ACTING: the face and gesture must match the narration of that shot. Use at least 10 different emotions and 8 different gestures across the video, change the emotion when the story turns (use face2 for reaction beats), and give the other characters their own reactions.
- - Change location often; every location named in the plan must appear.
+ - Change location often: at least 2 different locations in this act, and never more than 5 shots in a row in the same place; cut to a different place for reactions and inserts. Every location named in the plan must appear in the story.
  - text: plain words, no emojis, no stage directions. Numbers as digits."""
 
 
@@ -208,7 +213,7 @@ REFERENCE NARRATION (style only, do not reuse): {json.dumps([x[:500] for x in ct
 {vocab_block()}
 
 PLAN RULES
- - 3-5 named characters in the cast, each with a clear look; and 3-5 locations (ready-made and/or your own recipes) that fit the story. A mix of rooms and outdoor places.
+ - 3-5 named characters in the cast, each with a clear look; and 5-7 DIFFERENT locations (ready-made and/or your own recipes) that fit the story: a mix of rooms and outdoor places, each visually different (different mood, colors, props, backdrop and sign).
  - Exactly {n_acts} acts. Each act has: "name", "summary" (what happens, 2 sentences), "words" (about {per}; all acts together about {words}), "locations" (names of the places used).
  - "keys": 8-12 words from the story that deserve yellow emphasis captions.
  - SEO: title (max 70 chars, curiosity + keyword), 3 title_variants, caption (one hook line + hashtags), 8-12 hashtags (no spaces), description (2 sentences using the main keywords), 12 keywords.
@@ -353,13 +358,16 @@ def clean_spec(name, sp):
            "floor": {"style": fl.get("style") if fl.get("style") in FLOORS else ("planks" if kind == "room" else "grass"),
                      "color": hexc(fl.get("color"), "#b58a5a" if kind == "room" else "#5aa84a"),
                      "color2": hexc(fl.get("color2"), "#444444")},
-           "walls": {"color": hexc(wl.get("color"), "#e9e4d8")}, "windows": bool(sp.get("windows")), "ceiling": sp.get("ceiling", True) is not False, "props": []}
+           "walls": {"color": hexc(wl.get("color"), "#e9e4d8")}, "windows": bool(sp.get("windows")), "ceiling": sp.get("ceiling", True) is not False, "props": [],
+           "backdrop": sp.get("backdrop") if sp.get("backdrop") in ("city", "suburb", "park", "none") else None,
+           "sign": re.sub(r"[^A-Za-z0-9 !&'-]", "", str(sp.get("sign") or ""))[:18] or None, "sign_color": hexc(sp.get("sign_color"), "#d9453a")}
     props = sp.get("props") if isinstance(sp.get("props"), list) else []
     for e in props[:30]:
         if isinstance(e, dict) and e.get("kind"):
             out["props"].append({"kind": str(e["kind"])[:40], "region": e.get("region") if e.get("region") in REGIONS else "scatter",
                                  "count": int(num(e.get("count", 1), 1, 12, 1)), "color": hexc(e.get("color"), "#c8a060"), "scale": num(e.get("scale", 1.0), 0.4, 3.0, 1.0),
-                                 "height": num(e.get("height"), 0.4, 30.0, 0.0) or None})
+                                 "height": num(e.get("height"), 0.4, 30.0, 0.0) or None,
+                                 "label": re.sub(r"[^A-Za-z0-9 !&'-]", "", str(e.get("label") or ""))[:18]})
     return out
 
 
@@ -473,7 +481,7 @@ def clean(story, max_words=None):
     shots[-1]["w1"] = None
     used_sets = {x["set"] for x in shots}
     story = dict(story); story["cast"] = cast; story["shots"] = shots
-    story["sets"] = {k: v for k, v in sets.items() if k in used_sets}
+    story["sets"] = dict(sets)                    # keep every planned location: the location spreader below may cut to them
     story["custom_props"] = cprops
     for sp in story["sets"].values():              # embed the recipes of the custom objects each location uses
         sp["custom_props"] = {k: cprops[k] for k in {e["kind"] for e in sp["props"]} if k in cprops}
@@ -521,6 +529,38 @@ def split_long(shots, maxw=9, target=5):
     return out
 
 
+def spread_locations(story, max_run=5, min_sets=5):
+    """Guarantee location changes: no more than `max_run` shots in a row in one place, and at least `min_sets` different places overall.
+    A shot moved to another place keeps its subject and narration (it becomes a cutaway)."""
+    shots = story["shots"]
+    names = list(story["sets"]) + [x for x in {s_["set"] for s_ in shots} if x not in story["sets"]]
+    if len(names) < 2 or not shots:
+        return 0
+    moved = 0
+
+    def reassign(sh, new):
+        subj = sh["subject"]
+        first = (SETS.get(new) or SPEC_SLOTS)[0]
+        sh["set"] = new; sh["slots"] = {subj: first}; sh["walk"] = None
+        if sh["move"] == "track":
+            sh["move"] = "push"
+
+    run = 1
+    for i in range(1, len(shots)):
+        run = run + 1 if shots[i]["set"] == shots[i - 1]["set"] else 1
+        if run > max_run:
+            alts = [n for n in names if n != shots[i]["set"]]
+            reassign(shots[i], alts[i % len(alts)]); moved += 1; run = 1
+    used = {s_["set"] for s_ in shots}
+    unused = [n for n in names if n not in used]
+    if len(used) < min_sets and unused:
+        step = max(3, len(shots) // (len(unused[: min_sets - len(used)]) + 1))
+        for k, n in enumerate(unused[: min_sets - len(used)]):
+            idx = min(len(shots) - 2, (k + 1) * step)
+            reassign(shots[idx], n); moved += 1
+    return moved
+
+
 def merge_short(shots, minw=3):
     """A shot of 1-2 words lasts under half a second (sometimes zero frames after the voice timing): fold it into its neighbour."""
     out = []
@@ -535,32 +575,43 @@ def merge_short(shots, minw=3):
 
 
 def diversify(shots):
-    """Guarantee the camera work the references have: mixed shot sizes and moves, never a wall of close-ups."""
-    close, n = {"ecu", "cu", "mcu"}, len(shots)
-    order = ["ms", "ws", "cu", "mcu", "ms", "ecu", "ws", "cu"]
-    moves = ["push", "orbit", "drift", "crash"]
+    """Guarantee the camera work the references have: a real mix of shot sizes and of moves, never a wall of close-ups."""
+    n = len(shots)
+    cam_quota = {"ecu": 0.12, "cu": 0.20, "mcu": 0.20, "ms": 0.26, "ws": 0.22}
+    cyc = ["ws", "mcu", "ms", "ecu", "cu", "ms", "ws", "mcu"]
+    counts = {c: 0 for c in CAMS}
     k = 0
     for i, sh in enumerate(shots):
-        prev = shots[max(0, i - 2):i]
-        if len(prev) == 2 and all(p["cam"] in close for p in prev) and sh["cam"] in close:
-            sh["cam"] = "ms" if k % 2 == 0 else "ws"; k += 1
-        if i > 0 and shots[i - 1]["cam"] == sh["cam"] == (shots[i - 2]["cam"] if i > 1 else None):
-            sh["cam"] = order[i % len(order)]
-    # at least a third of the shots show the place: convert evenly spaced close shots
-    need = n // 3 - sum(1 for x in shots if x["cam"] in ("ms", "ws"))
-    j = 3
-    while need > 0 and j < n - 1:
-        if shots[j]["cam"] in close and shots[j]["move"] != "track":
-            shots[j]["cam"] = "ws" if (j // 3) % 2 else "ms"; need -= 1
-        j += 3
+        c = sh["cam"]; counts[c] += 1
+        if i > 0 and counts[c] > max(2, int(cam_quota[c] * n) + 1):
+            counts[c] -= 1
+            for _ in range(len(cyc)):                        # the shot size that is still under its share
+                cand = cyc[k % len(cyc)]; k += 1
+                if counts[cand] < max(2, int(cam_quota[cand] * n)):
+                    sh["cam"] = cand; counts[cand] += 1; break
+            else:
+                counts[c] += 1
+    for i in range(2, n):                                    # never three of the same size in a row
+        if shots[i]["cam"] == shots[i - 1]["cam"] == shots[i - 2]["cam"]:
+            shots[i]["cam"] = cyc[i % len(cyc)]
+    moves = ["push", "orbit", "drift", "crash"]
+    quota = {"push": 0.22, "drift": 0.06, "orbit": 0.16, "crash": 0.10}       # anything else may fill the rest
+    cycle = ["truck", "push", "crane_down", "orbit", "low_push", "pull", "whip", "dutch", "crane_up", "crash"]
+    counts = {}
+    k = 0
     for i, sh in enumerate(shots):
-        if sh["move"] != "track" and i >= 2 and shots[i - 1]["move"] == shots[i - 2]["move"] == sh["move"]:
-            sh["move"] = moves[(i + 1) % len(moves)]
-    pushes = [i for i, sh in enumerate(shots) if sh["move"] == "push"]
-    if len(pushes) > 0.4 * n:                                # models love "push": spread the other moves through the video
-        cycle = ["push", "orbit", "drift", "push", "drift", "crash"]
-        for r, i in enumerate(pushes):
-            shots[i]["move"] = cycle[r % len(cycle)]
+        m = sh["move"]
+        if m == "track":
+            continue
+        counts[m] = counts.get(m, 0) + 1
+        if m in quota and counts[m] > max(1, int(quota[m] * n)):
+            counts[m] -= 1
+            for _ in range(len(cycle)):                      # give the shot the next move that is still under its share
+                cand = cycle[k % len(cycle)]; k += 1
+                if counts.get(cand, 0) < max(2, int((quota.get(cand, 0.12)) * n)):
+                    sh["move"] = cand; counts[cand] = counts.get(cand, 0) + 1; break
+        if i and shots[i - 1]["move"] == sh["move"] and sh["move"] in ("drift", "push"):
+            sh["move"] = cycle[(i + 2) % len(cycle)]
     if shots and shots[0]["move"] != "track":
         shots[0]["move"] = "crash"                           # the hook always punches in
         if shots[0]["cam"] in ("ws", "ms"):
@@ -739,6 +790,11 @@ def generate_staged(ctx, idea, seconds, max_words):
             probe = dict(raw); probe["shots"] = [{"set": "street", "subject": next(iter(raw.get("cast") or {"A": {}})), "text": "x x x x"}] * 4
             cleaned = clean(probe)                              # reuses the cleaner for the cast, sets and custom props
             acts = [a for a in (raw.get("acts") or []) if isinstance(a, dict)]
+            places = set(clean_all_sets(raw)) | {x for a_ in acts for x in (a_.get("locations") or []) if x in SETS}
+            if len(places) < 4 and attempt < 2:                 # a one- or two-room story never changes location: ask again
+                print(f"plan has only {len(places)} locations -> asking again")
+                idea = (idea + " ").strip() + f" (YOUR LAST PLAN HAD ONLY {len(places)} LOCATIONS: GIVE 5 TO 7 DIFFERENT ONES)"
+                continue
             if len(acts) >= 3 and cleaned["cast"]:
                 plan = {**{k: raw.get(k) for k in ("title", "title_variants", "caption", "hashtags", "description", "keywords", "keys")},
                         "cast": cleaned["cast"], "sets": clean_all_sets(raw), "custom_props": cleaned["custom_props"], "acts": acts[:n_acts]}
@@ -765,9 +821,14 @@ def generate_staged(ctx, idea, seconds, max_words):
             got = raw["shots"]
             print(f"  act {i + 1}/{n_acts}: {len(got)} shots, {n} words (wanted {words})")
             longest = max([len(str(x.get("text", "")).split()) for x in got if isinstance(x, dict)] or [0])
-            if 0.82 * words <= n <= 1.18 * words and len(got) >= 0.7 * shots_n and longest <= 9:
+            places = [str(x.get("set")) for x in got if isinstance(x, dict)]
+            run = best = 1
+            for a_, b_ in zip(places, places[1:]):
+                run = run + 1 if a_ == b_ else 1; best = max(best, run)
+            varied = len(got) < 8 or (len(set(places)) >= 2 and best <= 6)
+            if 0.82 * words <= n <= 1.18 * words and len(got) >= 0.7 * shots_n and longest <= 9 and varied:
                 break
-            note = f"YOUR LAST TRY HAD {n} WORDS, {len(got)} SHOTS AND A SHOT OF {longest} WORDS. WRITE EXACTLY {shots_n} SHOTS, {words} WORDS, NO SHOT OVER 8 WORDS."
+            note = f"YOUR LAST TRY HAD {n} WORDS, {len(got)} SHOTS, A SHOT OF {longest} WORDS AND {len(set(places))} LOCATION(S) WITH A RUN OF {best}. WRITE EXACTLY {shots_n} SHOTS, {words} WORDS, NO SHOT OVER 8 WORDS, AT LEAST 2 DIFFERENT LOCATIONS, NEVER MORE THAN 5 SHOTS IN A ROW IN ONE PLACE."
         if not got:
             return None, None
         shots += [x for x in got if isinstance(x, dict)]
@@ -814,6 +875,9 @@ def main():
     if used != "offline-sample" and not o.offline:
         rep = ensure_objects(story)
         print(f"  objects: {rep['builtin_or_saved_or_model']} ready (built-in / saved / model), designed now: {rep['designed']}, plain blocks: {rep['block']}")
+    moved = spread_locations(story)
+    if moved:
+        print(f"  location spread: moved {moved} shots to other places so the video keeps changing location")
     diversify(story["shots"])
     texts = [s_["text"] for s_ in story["shots"]]
     script = " ".join(texts)
