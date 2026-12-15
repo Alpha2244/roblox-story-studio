@@ -45,6 +45,7 @@ jobs:
           echo "slug=$S" >> "$GITHUB_OUTPUT"
       - name: write the story (blueprints from the vault -> script, shots, title, SEO)
         if: inputs.generate_story == 'true'
+        timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -55,11 +56,9 @@ jobs:
           if [ -n "$VAULT_TOKEN" ]; then URL="https://x-access-token:${VAULT_TOKEN}@github.com/${{ inputs.vault_repo }}.git"; fi
           git clone -q --depth 1 --filter=blob:none --sparse "$URL" vault_repo
           git -C vault_repo sparse-checkout set vault/blueprints vault/transcripts
-          # the model API can be busy for a few minutes: try the whole story up to 3 times
-          for TRY in 1 2 3; do
-            if python3 engine/tools/story_gen.py "$SLUG" --idea "${{ inputs.idea }}" --seconds "${{ inputs.seconds }}" --vault vault_repo --no-fallback; then break; fi
-            echo "story attempt $TRY failed"; [ "$TRY" = 3 ] && exit 1; sleep 90
-          done
+          # retries and waits for a busy model happen INSIDE story_gen (with a time budget and clear messages)
+          export STORY_BUDGET_SEC=1000
+          python3 engine/tools/story_gen.py "$SLUG" --idea "${{ inputs.idea }}" --seconds "${{ inputs.seconds }}" --vault vault_repo --no-fallback
           python3 engine/tools/story_to_shots.py "$SLUG"
           cat "engine/videos/$SLUG/script.txt"
           python3 -c "import json;m=json.load(open('engine/videos/$SLUG/meta.json'));print(f\"### {m['slug']}: {m['shots']} shots, ~{m['seconds_estimate']} s, places {m['locations']}, cast {m['cast']}\")" >> "$GITHUB_STEP_SUMMARY"

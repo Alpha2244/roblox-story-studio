@@ -262,11 +262,45 @@ def parse_json(text):
 
 
 _MODEL_CACHE = {}
+DEAD = set()                  # models that answered "quota used up" or "does not exist": never ask again this run
+GOOD = [None]                 # the model that last worked: asked first next time
+LAST_ERRORS = []
+START = [time.time()]
+
+
+class StoryStop(Exception):
+    """Out of time, or the key/quota cannot work: stop with a clear message instead of waiting for the job timeout."""
+
+
+def budget():
+    return float(os.environ.get("STORY_BUDGET_SEC", "1000"))
+
+
+def check_deadline():
+    if time.time() - START[0] > budget():
+        raise StoryStop(f"the story step used its {budget():.0f}s time budget")
+
+
+def note(msg):
+    LAST_ERRORS.append(msg); print(f"[{time.time() - START[0]:5.0f}s] {msg}", flush=True)
+
+
+def error_info(body):
+    """(message, retry delay in seconds or None) from a Gemini error body."""
+    try:
+        e = json.loads(body).get("error", {})
+        delay = None
+        for d in e.get("details", []) or []:
+            if isinstance(d, dict) and d.get("retryDelay"):
+                delay = float(str(d["retryDelay"]).rstrip("s"))
+        return e.get("message", "")[:200], delay
+    except Exception:
+        return body[:200], None
 
 
 def gemini_models(key):
     """Models to try, best first: GEMINI_MODELS if set, then every current flash model the API lists (newest first).
-    Google retires model names often (2.0 and 2.5 flash already answer 404), so the list is read from the API."""
+    Google retires model names often, so the list is read from the API. A bad key is reported right here."""
     if "list" in _MODEL_CACHE:
         return _MODEL_CACHE["list"]
     order = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
@@ -284,12 +318,16 @@ def gemini_models(key):
                     continue
                 v = re.match(r"gemini-(\d+(?:\.\d+)?)", name)
                 found.append((float(v.group(1)) if v else 0.0, "lite" in name, name))
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401, 403):
+            raise StoryStop(f"GEMINI_API_KEY was refused when listing models (HTTP {e.code}): the key is wrong, expired or the Generative Language API is not enabled for it")
+        note(f"could not list Gemini models (HTTP {e.code})")
     except Exception as e:
-        print("could not list Gemini models:", str(e)[:120])
+        note("could not list Gemini models: " + str(e)[:100])
     found.sort(key=lambda t: (-t[0], t[1]))               # newest version first; the full flash before its lite sibling
     lst = order + [n for _, _, n in found if n not in order]
     lst = lst or ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
-    print("Gemini models to try:", lst[:6])
+    note(f"Gemini models to try: {lst[:6]}")
     _MODEL_CACHE["list"] = lst
     return lst
 
@@ -298,22 +336,35 @@ def call_gemini(prompt):
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         return None, None
-    for model in gemini_models(key)[:6]:
+    models = gemini_models(key)
+    order = ([GOOD[0]] if GOOD[0] in models else []) + [m for m in models if m != GOOD[0]]
+    for model in order[:6]:
+        if model in DEAD:
+            continue
         wait = 5
-        for attempt in range(6):                           # 503/429 = busy: wait and retry the SAME model before giving up on it
+        for attempt in range(3):                           # a busy model (503) or a rate limit (429): a few short waits, then the next model
+            check_deadline()
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
                 r = http_json(url, {"contents": [{"parts": [{"text": prompt}]}],
                                     "generationConfig": {"temperature": 0.95, "responseMimeType": "application/json", "maxOutputTokens": 8192}})
+                GOOD[0] = model
                 return parse_json(r["candidates"][0]["content"]["parts"][0]["text"]), f"gemini:{model}"
             except urllib.error.HTTPError as e:
-                body = e.read().decode()[:160].replace("\n", " ")
-                print(f"gemini {model} HTTP {e.code} {body}")
+                body = e.read().decode()
+                msg, delay = error_info(body)
+                note(f"gemini {model} HTTP {e.code}: {msg}")
+                if e.code in (400, 401, 403) and "API key" in body:
+                    raise StoryStop("GEMINI_API_KEY was refused: " + msg)
                 if e.code in (400, 401, 403, 404):
-                    break                                  # bad key / retired or unknown model: next model
-                time.sleep(wait); wait = min(wait * 2, 60)  # 429, 500, 503: busy
+                    DEAD.add(model); break                 # bad request / not allowed / retired name
+                if e.code == 429 and any(t in body for t in ("PerDay", "per day", "limit: 0", "daily")):
+                    DEAD.add(model); note(f"{model}: daily quota used up -> skipping it for this run"); break
+                time.sleep(min((delay or wait) + 1, 40)); wait = min(wait * 2, 30)
+            except StoryStop:
+                raise
             except Exception as e:
-                print(f"gemini {model} failed:", str(e)[:160]); time.sleep(wait); wait = min(wait * 2, 60)
+                note(f"gemini {model} failed: {str(e)[:120]}"); time.sleep(wait); wait = min(wait * 2, 30)
     return None, None
 
 
@@ -770,6 +821,7 @@ def ensure_objects(story, max_new=8):
 
 
 def call_llm(prompt):
+    check_deadline()
     for fn in (call_gemini, call_openrouter):
         raw, used = fn(prompt)
         if raw:
@@ -812,7 +864,7 @@ def generate_staged(ctx, idea, seconds, max_words):
     for i in range(n_acts):
         words, got = budgets[i], None
         note = ""
-        for attempt in range(3):
+        for attempt in range(2):
             shots_n = max(6, round(words / 4.8))
             raw, used2 = call_llm(build_act_prompt(plan, i, n_acts, words, tail, shots_n, note))
             if not raw or not isinstance(raw.get("shots"), list):
@@ -858,8 +910,13 @@ def main():
     vdir = os.path.join(ROOT, "videos", o.slug); os.makedirs(os.path.join(vdir, "audio"), exist_ok=True)
     ctx = vault_context(o.vault)
     story, used = None, None
+    START[0] = time.time()
     if not o.offline:
-        raw, used = generate_staged(ctx, o.idea, seconds, max_words)
+        try:
+            raw, used = generate_staged(ctx, o.idea, seconds, max_words)
+        except StoryStop as e:
+            sys.exit("STORY STOPPED: " + str(e) + ".\nLast errors:\n  " + "\n  ".join(LAST_ERRORS[-6:] or ["(none)"]) +
+                     "\nWhat to do: wait a few minutes and run again; if it says 'daily quota', use another GEMINI_API_KEY or add OPENROUTER_API_KEY as a backup.")
         if raw:
             try:
                 story = clean(raw, max_words)
